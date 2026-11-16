@@ -8,26 +8,41 @@ import net.minecraft.nbt.DoubleTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import org.lts.litematicaplus.placement.PlacementTransform;
+import org.lts.litematicaplus.placement.RegionPlacement;
 
 public final class SchematicTrim {
     private SchematicTrim() {
     }
 
     public static Schematic trim(Schematic schematic) {
-        int oldX = schematic.minX();
-        int oldY = schematic.minY();
-        int oldZ = schematic.minZ();
         Map<String, SchematicRegion> regions = new LinkedHashMap<>();
         for (SchematicRegion region : schematic.regions().values()) {
             regions.put(region.name(), trim(region));
         }
         SchematicMetadata metadata = schematic.metadata().copy();
-        Schematic trimmed = new Schematic(metadata, regions);
         if (metadata.placement != null) {
-            metadata.placement = metadata.placement.mergedFrom(trimmed.minX() - oldX, trimmed.minY() - oldY,
-                    trimmed.minZ() - oldZ);
+            EmbeddedPlacement saved = metadata.placement;
+            Map<String, RegionPlacement> placements = new LinkedHashMap<>(saved.regions());
+            for (SchematicRegion before : schematic.regions().values()) {
+                RegionPlacement placement = placements.get(before.name());
+                if (placement == null || placement.isIdentity()) {
+                    continue;
+                }
+                SchematicRegion after = regions.get(before.name());
+                PlacementTransform transform = new PlacementTransform(before.posX() + placement.offsetX(),
+                        before.posY() + placement.offsetY(), before.posZ() + placement.offsetZ(),
+                        placement.rotation(), placement.mirror());
+                int dx = after.posX() - before.posX();
+                int dz = after.posZ() - before.posZ();
+                placements.put(before.name(), placement.withOffset(transform.worldX(dx, dz) - after.posX(),
+                        placement.offsetY(), transform.worldZ(dx, dz) - after.posZ()));
+            }
+            metadata.placement = new EmbeddedPlacement(saved.x(), saved.y(), saved.z(), saved.rotation(), saved.mirror(),
+                    saved.dimension(), saved.world(), placements, saved.disabledRegions(), saved.grid(),
+                    saved.replacements(), saved.zoneColumns(), saved.zoneRows(), saved.zoneFloors());
         }
-        return trimmed;
+        return new Schematic(metadata, regions);
     }
 
     private static boolean empty(BlockState state) {

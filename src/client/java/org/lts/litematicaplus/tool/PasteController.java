@@ -161,7 +161,9 @@ public final class PasteController {
 
     public static boolean upToDate(PlacementRuntime runtime) {
         PlacementVolume volume = runtime == null ? null : runtime.volume();
-        return volume != null && volume.layout().equals(runtime.placement().layout());
+        return volume != null && !runtime.building()
+                && runtime.placement().loadState() == org.lts.litematicaplus.placement.SchematicPlacement.LoadState.READY
+                && volume.layout().equals(runtime.placement().layout());
     }
 
     public static void startDelete(Minecraft minecraft, List<AreaBox> boxes) {

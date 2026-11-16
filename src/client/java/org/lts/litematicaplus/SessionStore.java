@@ -19,7 +19,6 @@ import org.lts.litematicaplus.util.Workers;
 public final class SessionStore {
     static final int SCHEMA_VERSION = 1;
     private static final int MAX_SCOPES = 512;
-    private static final int MAX_PLACEMENTS = 256;
     private static final int MAX_REMOVED_CELLS = 100_000;
     private static final int MAX_BOXES = 256;
     private static final int MAX_COLLECTED = 4096;
@@ -281,9 +280,6 @@ public final class SessionStore {
         }
         scope.placements.removeIf(entry -> entry == null || entry.id == null || entry.id.isBlank()
                 || entry.file == null || entry.file.isBlank());
-        if (scope.placements.size() > MAX_PLACEMENTS) {
-            scope.placements = new ArrayList<>(scope.placements.subList(0, MAX_PLACEMENTS));
-        }
         for (PlacementData entry : scope.placements) {
             entry.name = limit(entry.name, 96);
             entry.file = limit(entry.file, 4096);

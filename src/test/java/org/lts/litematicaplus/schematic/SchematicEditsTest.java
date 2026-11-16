@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.lts.litematicaplus.TestBootstrap;
 import org.lts.litematicaplus.placement.PlacementBake;
 import org.lts.litematicaplus.placement.PlacementLayout;
+import org.lts.litematicaplus.placement.PlacementGrid;
+import org.lts.litematicaplus.placement.RegionPlacement;
 import org.lts.litematicaplus.placement.PlacementTransform;
 import org.lts.litematicaplus.util.LocalizedException;
 import org.lts.litematicaplus.world.LayerRange;
@@ -74,6 +76,40 @@ class SchematicEditsTest {
         assertEquals(1.5, moved.getDoubleOr(0, 0.0));
         assertEquals(1.0, moved.getDoubleOr(1, 0.0));
         assertEquals(0.5, moved.getDoubleOr(2, 0.0));
+    }
+
+    @Test
+    void trimPreservesEmbeddedWorldCoordinatesAndRegionSettings() {
+        RegionBuilder builder = new RegionBuilder("Main", 10, 20, 30, 6, 5, 7);
+        builder.set(2, 3, 4, Blocks.STONE.defaultBlockState());
+        for (Rotation rotation : Rotation.values()) {
+            for (Mirror mirror : Mirror.values()) {
+                for (Rotation regionRotation : Rotation.values()) {
+                    for (Mirror regionMirror : Mirror.values()) {
+                        Schematic source = schematic(builder);
+                        EmbeddedPlacement saved = new EmbeddedPlacement(100, 64, 200, rotation, mirror, "dimension", "world",
+                                Map.of("Main", new RegionPlacement(7, -2, 5, regionRotation, regionMirror)),
+                                Set.of("Hidden"), PlacementGrid.NONE, Map.of("minecraft:dirt", "minecraft:stone"), 2, 3, 4);
+                        source.metadata().placement = saved;
+                        Schematic trimmed = SchematicTrim.trim(source);
+                        EmbeddedPlacement restored = EmbeddedPlacement.readFrom(LitematicCodec.write(trimmed)
+                                .getCompoundOrEmpty("Metadata"));
+                        assertEquals(saved.x(), restored.x());
+                        assertEquals(saved.y(), restored.y());
+                        assertEquals(saved.z(), restored.z());
+                        assertEquals(saved.disabledRegions(), restored.disabledRegions());
+                        assertEquals(saved.replacements(), restored.replacements());
+                        assertEquals(saved.zoneColumns(), restored.zoneColumns());
+                        PlacementTransform main = new PlacementTransform(saved.x(), saved.y(), saved.z(), rotation, mirror);
+                        var before = new PlacementLayout(main, saved.regions(), saved.grid()).mapping(source.regions().get("Main"));
+                        var after = new PlacementLayout(main, restored.regions(), restored.grid()).mapping(trimmed.regions().get("Main"));
+                        assertEquals(before.worldX(12, 34), after.worldX(12, 34));
+                        assertEquals(before.worldY(23), after.worldY(23));
+                        assertEquals(before.worldZ(12, 34), after.worldZ(12, 34));
+                    }
+                }
+            }
+        }
     }
 
     @Test

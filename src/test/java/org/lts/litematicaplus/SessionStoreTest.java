@@ -35,6 +35,30 @@ class SessionStoreTest {
     }
 
     @Test
+    void allPlacementsSurviveReopeningLargeSession(@TempDir Path directory) {
+        Path file = directory.resolve("session.json");
+        SessionStore.ScopeData scope = new SessionStore.ScopeData();
+        for (int i = 0; i < 300; i++) {
+            SessionStore.PlacementData placement = new SessionStore.PlacementData();
+            placement.id = java.util.UUID.randomUUID().toString();
+            placement.file = "sample.litematic";
+            placement.x = i;
+            placement.editedCells.put("0", "minecraft:gold_block");
+            scope.placements.add(placement);
+        }
+        scope.selectedPlacement = scope.placements.getLast().id;
+        new SessionStore(file).saveBlocking("world", scope);
+        SessionStore.ScopeData restored = new SessionStore(file).scope("world");
+        assertEquals(300, restored.placements.size());
+        assertEquals(scope.selectedPlacement, restored.selectedPlacement);
+        for (int i = 0; i < scope.placements.size(); i++) {
+            assertEquals(scope.placements.get(i).id, restored.placements.get(i).id);
+            assertEquals(i, restored.placements.get(i).x);
+            assertEquals("minecraft:gold_block", restored.placements.get(i).editedCells.get("0"));
+        }
+    }
+
+    @Test
     void worldsOnOneAddressKeepTheirOwnPlacements(@TempDir Path directory) {
         SessionStore store = new SessionStore(directory.resolve("session.json"));
         store.load();
