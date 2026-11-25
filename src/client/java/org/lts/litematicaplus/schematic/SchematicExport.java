@@ -69,7 +69,11 @@ public final class SchematicExport {
     }
 
     public static CompoundTag sponge(Schematic schematic) throws IOException {
-        Merged merged = merge(schematic, MAX_EXPORT_VOLUME);
+        return sponge(schematic, MAX_EXPORT_VOLUME);
+    }
+
+    public static CompoundTag sponge(Schematic schematic, long maxVolume) throws IOException {
+        Merged merged = merge(schematic, Math.min(maxVolume, MAX_EXPORT_VOLUME));
         if (merged.sizeX() > 0xFFFF || merged.sizeY() > 0xFFFF || merged.sizeZ() > 0xFFFF) {
             throw new LocalizedException("litematicaplus.error.export_too_large", "Schematic is too large for Sponge");
         }

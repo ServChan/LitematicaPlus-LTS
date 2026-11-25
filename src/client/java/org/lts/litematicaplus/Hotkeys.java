@@ -16,6 +16,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import org.lts.litematicaplus.compat.AxiomBridge;
+import org.lts.litematicaplus.compat.WorkshopInput;
 import org.lts.litematicaplus.engine.GhostEngine;
 import org.lts.litematicaplus.gui.HubScreen;
 import org.lts.litematicaplus.gui.PlacementEditorScreen;
@@ -250,7 +251,9 @@ public final class Hotkeys {
         }
         Entry best = null;
         int bestBits = 0;
+        boolean workshop = WorkshopInput.active();
         for (Entry entry : ENTRIES) {
+            if (workshop && !opensPanel(entry)) continue;
             int mask = modifiers(entry.name());
             if (mask == 0 || (mask & held) != mask || entry.mapping().isUnbound() || !entry.mapping().matches(event)) {
                 continue;
@@ -270,6 +273,13 @@ public final class Hotkeys {
         return true;
     }
 
+    private static boolean opensPanel(Entry entry) {
+        return switch (entry.name()) {
+            case "open_menu", "open_layers", "open_materials" -> true;
+            default -> false;
+        };
+    }
+
     private static boolean clickAllowed(Entry entry) {
         int mask = modifiers(entry.name());
         if (mask == 0) {
@@ -283,9 +293,10 @@ public final class Hotkeys {
 
     static void tick(Minecraft minecraft) {
         boolean blocked = minecraft.player == null || minecraft.gui.screen() != null || AxiomBridge.pausesInput();
+        boolean workshop = WorkshopInput.active();
         for (Entry entry : ENTRIES) {
             while (entry.mapping().consumeClick()) {
-                if (!blocked && clickAllowed(entry)) {
+                if (!blocked && (!workshop || opensPanel(entry)) && clickAllowed(entry)) {
                     entry.action().accept(minecraft);
                     blocked = minecraft.gui.screen() != null;
                 }

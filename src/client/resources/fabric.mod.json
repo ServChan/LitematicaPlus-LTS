@@ -12,7 +12,10 @@
   "entrypoints": {
     "client": ["org.lts.litematicaplus.LitematicaPlusClient"],
     "modmenu": ["org.lts.litematicaplus.compat.LitematicaPlusModMenu"],
-    "jade": ["org.lts.litematicaplus.compat.JadeCompat"]
+    "jade": ["org.lts.litematicaplus.compat.JadeCompat"],
+    "litematicaplus:schematics_directory": ["org.lts.litematicaplus.compat.WorkshopSchematics"],
+    "litematicaplus:schematic_as_sponge": ["org.lts.litematicaplus.compat.WorkshopSchematics"],
+    "litematicaplus:workshop_hud_space": ["org.lts.litematicaplus.compat.WorkshopHudSpace"]
   },
   "mixins": ["litematicaplus.client.mixins.json"],
   "depends": {

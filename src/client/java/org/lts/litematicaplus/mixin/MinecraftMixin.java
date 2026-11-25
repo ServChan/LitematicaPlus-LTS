@@ -2,6 +2,7 @@ package org.lts.litematicaplus.mixin;
 
 import net.minecraft.client.Minecraft;
 import org.lts.litematicaplus.compat.AxiomBridge;
+import org.lts.litematicaplus.compat.WorkshopInput;
 import org.lts.litematicaplus.materials.ContainerMemory;
 import org.lts.litematicaplus.tool.BreakAssist;
 import org.lts.litematicaplus.tool.ToolController;
@@ -20,7 +21,7 @@ public abstract class MinecraftMixin {
     @Inject(method = "startAttack", at = @At("HEAD"), cancellable = true)
     private void litematicaplus$startAttack(CallbackInfoReturnable<Boolean> cir) {
         Minecraft minecraft = (Minecraft) (Object) this;
-        if (AxiomBridge.pausesInput()) {
+        if (WorkshopInput.active() || AxiomBridge.pausesInput()) {
             return;
         }
         if (minecraft.player != null && ToolController.get().onAttack(minecraft)) {
@@ -33,7 +34,7 @@ public abstract class MinecraftMixin {
     @Inject(method = "continueAttack", at = @At("HEAD"), cancellable = true)
     private void litematicaplus$continueAttack(boolean down, CallbackInfo ci) {
         Minecraft minecraft = (Minecraft) (Object) this;
-        if (AxiomBridge.pausesInput()) {
+        if (WorkshopInput.active() || AxiomBridge.pausesInput()) {
             return;
         }
         if (down && minecraft.player != null && ToolController.get().holdingTool(minecraft)) {
@@ -48,6 +49,7 @@ public abstract class MinecraftMixin {
     @Inject(method = "startUseItem", at = @At("HEAD"), cancellable = true)
     private void litematicaplus$startUseItem(CallbackInfo ci) {
         Minecraft minecraft = (Minecraft) (Object) this;
+        if (WorkshopInput.active()) return;
         ContainerMemory.noteUse(minecraft);
         if (AxiomBridge.pausesInput()) {
             return;
@@ -61,7 +63,7 @@ public abstract class MinecraftMixin {
     @Inject(method = "pickBlockOrEntity", at = @At("HEAD"), cancellable = true)
     private void litematicaplus$pickBlock(CallbackInfo ci) {
         Minecraft minecraft = (Minecraft) (Object) this;
-        if (AxiomBridge.pausesInput()) {
+        if (WorkshopInput.active() || AxiomBridge.pausesInput()) {
             return;
         }
         if (minecraft.player != null && ToolController.get().onPick(minecraft)) {

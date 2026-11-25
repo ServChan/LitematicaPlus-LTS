@@ -21,6 +21,7 @@ import net.minecraft.world.phys.HitResult;
 import org.lts.litematicaplus.LitematicaPlusConfig;
 import org.lts.litematicaplus.Session;
 import org.lts.litematicaplus.compat.AxiomBridge;
+import org.lts.litematicaplus.compat.WorkshopInput;
 import org.lts.litematicaplus.engine.GhostEngine;
 import org.lts.litematicaplus.engine.PlacementRuntime;
 import org.lts.litematicaplus.placement.PlacementManager;
@@ -99,8 +100,14 @@ public final class ToolController {
         if (!minecraft.options.keyUse.isDown()) {
             this.useReleased = true;
         }
-        TickQueue.tick(minecraft);
+        boolean workshop = WorkshopInput.active();
+        if (!workshop) TickQueue.tick(minecraft);
         EntityAssist.tick(minecraft);
+        if (workshop) {
+            EasyPlace.dropRequest();
+            disarm();
+            return;
+        }
         if (AxiomBridge.pausesInput()) {
             EasyPlace.dropRequest();
         } else {

@@ -224,6 +224,7 @@ public final class BreakAssist {
     }
 
     public static boolean guardBlocks(Minecraft minecraft, BlockPos pos) {
+        if (org.lts.litematicaplus.compat.WorkshopInput.active()) return false;
         LitematicaPlusConfig config = LitematicaPlusConfig.current();
         if (bypassGuard || !config.excavationGuard || !config.easyPlaceEnabled || !config.renderEnabled
                 || minecraft.level == null) {
