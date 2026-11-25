@@ -15,6 +15,7 @@
     "jade": ["org.lts.litematicaplus.compat.JadeCompat"],
     "litematicaplus:schematics_directory": ["org.lts.litematicaplus.compat.WorkshopSchematics"],
     "litematicaplus:schematic_as_sponge": ["org.lts.litematicaplus.compat.WorkshopSchematics"],
+    "litematicaplus:schematic_as_litematic": ["org.lts.litematicaplus.compat.WorkshopLitematic"],
     "litematicaplus:workshop_hud_space": ["org.lts.litematicaplus.compat.WorkshopHudSpace"]
   },
   "mixins": ["litematicaplus.client.mixins.json"],
