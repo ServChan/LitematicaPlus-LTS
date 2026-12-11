@@ -291,7 +291,7 @@ final class SchematicsView extends TabView {
             EmbeddedPlacement saved = savedPlacement();
             this.placeButton.active = placeable;
             this.placeSavedButton.active = placeable;
-            this.placeSavedButton.visible = saved != null;
+            this.placeSavedButton.setVisible(saved != null);
             if (saved != null) {
                 int savedWidth = (this.placeRowWidth - Theme.GAP) / 2;
                 this.placeSavedButton.setWidth(savedWidth);
@@ -994,7 +994,7 @@ final class SchematicsView extends TabView {
         int x = this.detailX + 8;
         int inner = this.detailWidth - 16;
         int y = this.top + 8;
-        if (this.preview != null && this.preview.visible) {
+        if (this.preview != null && this.preview.isVisible()) {
             y += this.previewSide + 8;
         }
         if (this.loading && this.entries.isEmpty()) {
@@ -1023,7 +1023,7 @@ final class SchematicsView extends TabView {
             return;
         }
         SchematicMetadata meta = this.metadata;
-        if (this.preview == null || !this.preview.visible) {
+        if (this.preview == null || !this.preview.isVisible()) {
             Ui.chip(graphics, this.font, x, y, Component.literal(meta.format.toUpperCase(Locale.ROOT)), Theme.ACCENT);
             y += 19;
         }

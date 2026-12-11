@@ -4,7 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.IndexType;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -240,7 +240,7 @@ public final class BoxRenderer {
         if (mesh.isEmpty()) {
             return;
         }
-        pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
+        pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline, pass.activeSubpass()));
         pass.setIndexBuffer(indexBuffer, indexType);
         pass.setUniform("DynamicTransforms", dynamic.writeTransform(new Matrix4f(modelView)));
         pass.setVertexBuffer(0, mesh.slice());

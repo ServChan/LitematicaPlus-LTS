@@ -227,7 +227,7 @@ public final class PasteController {
             Notify.actionBar("litematicaplus.message.paste_busy");
             return false;
         }
-        if (!direct && minecraft.player.connection.getCommands().getRoot().getChild(command) == null) {
+        if (!direct && minecraft.player.connection.commandSuggestions().parse(command, minecraft.player.connection.getSuggestionsProvider()).parseResults().getContext().getNodes().isEmpty()) {
             Notify.actionBar("litematicaplus.message.no_command_permission", "/" + command);
             return false;
         }

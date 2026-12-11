@@ -58,7 +58,7 @@ public final class LitematicaConflictScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
         Ui.panel(graphics, this.panelX, this.panelY, this.panelWidth, this.panelHeight);
         graphics.fill(this.panelX, this.panelY, this.panelX + 3, this.panelY + this.panelHeight, Theme.WARNING);
         int x = this.panelX + PADDING;
@@ -72,7 +72,7 @@ public final class LitematicaConflictScreen extends Screen {
             graphics.text(this.font, line, x, y, Theme.TEXT, false);
             y += LINE;
         }
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        super.extractRenderState(graphics);
     }
 
     @Override

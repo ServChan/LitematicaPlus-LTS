@@ -737,7 +737,9 @@ public final class RawMaterialsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
         graphics.fill(0, 0, this.width, this.height, Theme.SIDEBAR);
         this.hoveredRaw = null;
         this.hoveredStep = null;
@@ -774,7 +776,7 @@ public final class RawMaterialsScreen extends Screen {
                         this.matchX, textY, this.matchWidth, Theme.TEXT_DIM);
             }
         }
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        super.extractRenderState(graphics);
         Ui.wrapped(graphics, this.font, footer(), this.panelX, this.footerY, this.panelWidth, this.footerLines,
                 Theme.TEXT_DIM, mouseX, mouseY);
         if (this.hoveredStep != null) {

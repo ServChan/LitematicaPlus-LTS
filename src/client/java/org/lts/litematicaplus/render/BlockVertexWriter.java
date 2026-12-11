@@ -1,6 +1,10 @@
 package org.lts.litematicaplus.render;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.QuadInstance;
+import net.minecraft.client.model.geom.builders.UVPair;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.util.ARGB;
 import java.nio.ByteBuffer;
 import org.lwjgl.system.MemoryUtil;
 
@@ -123,6 +127,28 @@ final class BlockVertexWriter implements VertexConsumer {
     @Override
     public VertexConsumer setLineWidth(float width) {
         return this;
+    }
+
+    void putBlockBakedQuad(float x, float y, float z, BakedQuad quad, QuadInstance instance) {
+        int emission = quad.materialInfo().lightEmission();
+        for (int vertex = 0; vertex < 4; vertex++) {
+            int color = ARGB.scaleRGB(instance.getColor(), instance.getBrightness(vertex) / 255.0F);
+            putQuadVertex(x, y, z, quad, vertex, color, instance.getLightCoordsWithEmission(vertex, emission));
+        }
+    }
+
+    void putFluidQuad(float x, float y, float z, BakedQuad quad, int color, int brightness, int light) {
+        int shaded = ARGB.scaleRGB(color, brightness / 255.0F);
+        for (int vertex = 0; vertex < 4; vertex++) {
+            putQuadVertex(x, y, z, quad, vertex, shaded, light);
+        }
+    }
+
+    private void putQuadVertex(float x, float y, float z, BakedQuad quad, int vertex, int color, int light) {
+        var pos = quad.position(vertex);
+        long uv = quad.packedUV(vertex);
+        addVertex(x + pos.x(), y + pos.y(), z + pos.z(), color, UVPair.unpackU(uv), UVPair.unpackV(uv),
+                0, light, 0, 0, 0);
     }
 
     void free() {

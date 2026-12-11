@@ -103,8 +103,7 @@ public final class InfoHud {
         if (++ticks % 2 == 0) {
             target = null;
             if (config.hudEnabled && config.renderEnabled && minecraft.gui.screen() == null) {
-                GhostRaycast.Hit hit = GhostRaycast.trace(minecraft,
-                        candidate -> EasyPlace.isPlaceable(minecraft, candidate));
+                GhostRaycast.Hit hit = EasyPlace.findTarget(minecraft);
                 if (hit != null) {
                     target = Component.translatable("litematicaplus.hud.target", hit.state().getBlock().getName());
                 }

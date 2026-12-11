@@ -185,7 +185,8 @@ public final class SectionMesher {
             ModelBlockRenderer blockRenderer = new ModelBlockRenderer(true, true, job.blockColors());
             FluidRenderer fluidRenderer = new FluidRenderer(job.fluidModels());
             BlockQuadOutput output = this.ghost::putBlockBakedQuad;
-            FluidRenderer.Output fluidOutput = ignored -> this.ghost;
+            FluidRenderer.Output fluidOutput = (layerType, x, y, z, quad, color, brightness, light) ->
+                    this.ghost.putFluidQuad(x, y, z, quad, color, brightness, light);
             for (int index = 0; index < GhostSection.VOLUME; index++) {
                 short value = raw[index];
                 if (value == GhostSection.OUTSIDE) {

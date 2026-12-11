@@ -240,7 +240,7 @@ public final class TrashScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
         graphics.fill(0, 0, this.width, this.height, Theme.SIDEBAR);
         Ui.clipped(graphics, this.font, this.title.getString(), this.panelX, MARGIN, this.panelWidth / 2, Theme.TEXT_BRIGHT);
         Component summary = this.status != null ? this.status : this.loading
@@ -251,7 +251,7 @@ public final class TrashScreen extends Screen {
                 Theme.ACCENT, false);
         Ui.right(graphics, this.font, Component.translatable("litematicaplus.trash.column.left").getString(),
                 this.panelX + this.panelWidth - 7, this.headerY, Theme.ACCENT);
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        super.extractRenderState(graphics);
     }
 
     @Override

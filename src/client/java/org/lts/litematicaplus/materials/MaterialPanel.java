@@ -89,8 +89,8 @@ final class MaterialPanel {
         this.scroll = 0;
         this.hovered = null;
         if (this.takeButton != null) {
-            this.takeButton.visible = !value;
-            this.depositButton.visible = !value;
+            this.takeButton.setVisible(!value);
+            this.depositButton.setVisible(!value);
         }
         LitematicaPlusConfig config = LitematicaPlusConfig.currentCopy();
         config.materialPanelCollapsed = value;
@@ -125,7 +125,7 @@ final class MaterialPanel {
             candidates.add(new int[] {left + imageWidth + GAP, panelY, w, height});
         }
         List<AbstractWidget> others = new ArrayList<>(Screens.getWidgets(screen).stream()
-                .filter(widget -> widget instanceof AbstractWidget && widget.visible)
+                .filter(widget -> widget instanceof AbstractWidget && widget.isVisible())
                 .map(widget -> (AbstractWidget) widget).toList());
         int[] chosen = null;
         for (int[] candidate : candidates) {
@@ -153,8 +153,8 @@ final class MaterialPanel {
         this.depositButton = FlatButton.secondary(stacked ? this.x + 4 : this.x + 8 + buttonWidth,
                 stacked ? buttonY + Theme.CONTROL_HEIGHT + 2 : buttonY, buttonWidth,
                 Component.translatable("litematicaplus.panel.deposit"), pressed -> this.actions.deposit());
-        this.takeButton.visible = !this.collapsed;
-        this.depositButton.visible = !this.collapsed;
+        this.takeButton.setVisible(!this.collapsed);
+        this.depositButton.setVisible(!this.collapsed);
         Screens.getWidgets(screen).add(this.takeButton);
         Screens.getWidgets(screen).add(this.depositButton);
         return true;
@@ -376,8 +376,8 @@ final class MaterialPanel {
             graphics.fill(right - 3, thumbY, right - 1, thumbY + thumb, Theme.BORDER_STRONG);
         }
         if (this.takeButton != null) {
-            this.takeButton.extractRenderState(graphics, mouseX, mouseY, delta);
-            this.depositButton.extractRenderState(graphics, mouseX, mouseY, delta);
+            this.takeButton.extractRenderState(graphics);
+            this.depositButton.extractRenderState(graphics);
         }
         graphics.fill(this.x + 4, listBottom(), this.x + this.width - 4, listBottom() + 1, Theme.DIVIDER);
         int statusWidth = this.width - 10;

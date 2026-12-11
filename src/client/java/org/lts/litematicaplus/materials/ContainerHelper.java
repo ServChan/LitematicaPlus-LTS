@@ -75,10 +75,10 @@ public final class ContainerHelper {
                         bounds.litematicaplus$imageWidth(), bounds.litematicaplus$imageHeight());
             }
             refresh(container);
-            ScreenEvents.afterExtract(screen).register((current, graphics, mouseX, mouseY, delta) -> {
+            ScreenEvents.afterExtract(screen).register((current, graphics) -> {
                 highlight(container, graphics);
                 if (panel != null) {
-                    panel.render(graphics, mouseX, mouseY, delta);
+                    panel.render(graphics, graphics.mouseX(), graphics.mouseY(), graphics.deltaTracker().getGameTimeDeltaTicks());
                 }
             });
             ScreenEvents.afterTick(screen).register(current -> tick(container));

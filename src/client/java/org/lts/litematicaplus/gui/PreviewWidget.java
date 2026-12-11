@@ -11,7 +11,7 @@ import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.network.chat.Component;
 import org.lts.litematicaplus.preview.PreviewRaster;
 import org.lts.litematicaplus.preview.PreviewService;
@@ -44,7 +44,7 @@ final class PreviewWidget extends AbstractWidget {
     }
 
     @Override
-    protected void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    protected void extractWidgetRenderState(GuiGraphicsExtractor graphics) {
         int x = getX();
         int y = getY();
         int width = getWidth();
@@ -60,7 +60,7 @@ final class PreviewWidget extends AbstractWidget {
             int imageY = y + (height - side) / 2;
             int size = entry.textureSize();
             graphics.enableScissor(x + 1, y + 1, x + width - 1, y + height - 1);
-            graphics.blit(RenderPipelines.GUI_TEXTURED, entry.texture(), imageX, imageY, 0.0F, 0.0F, side, side, size,
+            graphics.blit(GuiPipeline.TEXTURED, entry.texture(), imageX, imageY, 0.0F, 0.0F, side, side, size,
                     size, size, size);
             graphics.disableScissor();
             if (entry.simplified()) {

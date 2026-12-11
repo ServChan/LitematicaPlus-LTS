@@ -96,7 +96,7 @@ public final class MaterialHud {
         Hotkeys.register("mh_ghost_inventory", 0, minecraft -> toggleInventoryGhosts(minecraft));
         ClientTickEvents.END_CLIENT_TICK.register(MaterialHud::tick);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(LitematicaPlusClient.MOD_ID, "material_hud"),
-                (graphics, counter) -> renderHud(graphics));
+                graphics -> renderHud(graphics));
         ScreenEvents.AFTER_INIT.register(MaterialHud::afterInit);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> StorageIndex.get().saveIfDirty());
     }
@@ -490,16 +490,16 @@ public final class MaterialHud {
                     }).withState(() -> MaterialHudConfig.current().transferAuto);
             transfer.withHint(Component.translatable("litematicaplus.mhud.transfer.tip"));
             auto.withHint(Component.translatable("litematicaplus.mhud.transfer_auto.tip"));
-            transfer.visible = false;
-            auto.visible = false;
+            transfer.setVisible(false);
+            auto.setVisible(false);
             Screens.getWidgets(screen).add(transfer);
             Screens.getWidgets(screen).add(auto);
         }
         FlatButton ownTransfer = transfer;
         FlatButton ownAuto = auto;
-        ScreenEvents.beforeExtract(screen).register((current, graphics, mouseX, mouseY, delta) ->
+        ScreenEvents.beforeExtract(screen).register((current, graphics) ->
                 place(container, ownTransfer, ownAuto));
-        ScreenEvents.afterExtract(screen).register((current, graphics, mouseX, mouseY, delta) -> {
+        ScreenEvents.afterExtract(screen).register((current, graphics) -> {
             if (!enabled()) {
                 return;
             }
@@ -582,8 +582,8 @@ public final class MaterialHud {
         }
         Dock dock = dockOf(screen);
         boolean shown = dock != null && dock.button();
-        transferButton.visible = shown;
-        autoButton.visible = shown;
+        transferButton.setVisible(shown);
+        autoButton.setVisible(shown);
         if (!shown) {
             return;
         }

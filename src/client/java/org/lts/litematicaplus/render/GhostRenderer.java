@@ -18,13 +18,14 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelSubmitContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.DynamicGpuData;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
-import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.TextureHandle;
+import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.state.BlockState;
@@ -277,13 +278,13 @@ public final class GhostRenderer {
         IndexType lineType = lineIndices.type();
         Matrix4f modelView = new Matrix4f(camera.viewRotationMatrix);
         DynamicGpuData dynamic = RenderSystem.getDynamicUniforms();
-        AbstractTexture atlas = minecraft.getTextureManager().getTexture(BLOCK_ATLAS);
+        TextureHandle atlas = minecraft.getTextureManager().getTexture(BLOCK_ATLAS);
         try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-                () -> "LitematicaPlus schematics", colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
+                () -> "LitematicaPlus schematics", RenderPassLayouts.COLOR_DEPTH, colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
             RenderSystem.bindDefaultUniforms(pass);
             if (!GHOSTS.isEmpty()) {
-                pass.setPipeline(RenderSystem.getCompiledPipeline(GhostPipelines.GHOST));
-                pass.setUniform("Sampler0", atlas.getTextureView(), atlas.getSampler());
+                pass.setPipeline(RenderSystem.getCompiledPipeline(GhostPipelines.GHOST, pass.activeSubpass()));
+                pass.setUniform("Sampler0", atlas.textureView(), atlas.sampler());
                 pass.setUniform("Sampler2", minecraft.gameRenderer.lightmap(),
                         RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
                 int tint = config.ghostRgb();
@@ -297,13 +298,13 @@ public final class GhostRenderer {
             if (!OVERLAYS.isEmpty()) {
                 boolean xray = config.overlayThroughWalls;
                 pass.setPipeline(RenderSystem.getCompiledPipeline(
-                        xray ? GhostPipelines.OVERLAY_FILL_XRAY : GhostPipelines.OVERLAY_FILL));
+                        xray ? GhostPipelines.OVERLAY_FILL_XRAY : GhostPipelines.OVERLAY_FILL, pass.activeSubpass()));
                 OVERLAYS.sort(BY_FILL_PAGE);
                 drawRuns(pass, OVERLAYS, SectionSlot::fill, SectionSlot::fillIndices, quadBuffer, quadType,
                         (anchorX, anchorY, anchorZ) -> dynamic.writeTransform(anchored(modelView, anchorX, anchorY, anchorZ,
                                 cameraPos)));
                 pass.setPipeline(RenderSystem.getCompiledPipeline(
-                        xray ? GhostPipelines.OVERLAY_LINES_XRAY : GhostPipelines.OVERLAY_LINES));
+                        xray ? GhostPipelines.OVERLAY_LINES_XRAY : GhostPipelines.OVERLAY_LINES, pass.activeSubpass()));
                 OVERLAYS.sort(BY_LINE_PAGE);
                 drawRuns(pass, OVERLAYS, SectionSlot::lines, SectionSlot::lineIndices, lineBuffer, lineType,
                         (anchorX, anchorY, anchorZ) -> dynamic.writeTransform(anchored(modelView, anchorX, anchorY, anchorZ,
@@ -370,7 +371,7 @@ public final class GhostRenderer {
         return result != 0 ? result : Integer.compare(a.originZ & ~ANCHOR_MASK, b.originZ & ~ANCHOR_MASK);
     }
 
-    private static void collectSubmits(LevelRenderContext context) {
+    private static void collectSubmits(LevelSubmitContext context) {
         Minecraft minecraft = Minecraft.getInstance();
         if (submitFailed && submitRetries < MAX_RETRIES
                 && contextChanged(minecraft, submitFailedLevel, submitFailedModels)) {
@@ -412,7 +413,7 @@ public final class GhostRenderer {
         renderer.submit((T) argument, poseStack, collector, FULL_BRIGHT, OverlayTexture.NO_OVERLAY, false, 0);
     }
 
-    private static void submitSpecials(LevelRenderContext context, GhostEngine engine, LitematicaPlusConfig config,
+    private static void submitSpecials(LevelSubmitContext context, GhostEngine engine, LitematicaPlusConfig config,
             Minecraft minecraft) {
         PoseStack poseStack = context.poseStack();
         SubmitNodeCollector collector = context.submitNodeCollector();

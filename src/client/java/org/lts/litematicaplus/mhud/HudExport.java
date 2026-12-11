@@ -331,10 +331,11 @@ public final class HudExport {
 
     public static void writeList(MaterialReport report, Texts texts, Path target) throws IOException {
         Files.writeString(target, litematicaText(report, texts), StandardCharsets.UTF_8);
-        String name = target.getFileName().toString();
-        int dot = name.lastIndexOf('.');
-        Path json = target.resolveSibling((dot < 0 ? name : name.substring(0, dot)) + ".json");
-        Files.writeString(json, litematicaJson(report), StandardCharsets.UTF_8);
+        Files.writeString(listSidecar(target), litematicaJson(report), StandardCharsets.UTF_8);
+    }
+
+    public static Path listSidecar(Path target) {
+        return target.resolveSibling(stem(target) + ".json");
     }
 
     public static int pages(int lines) {
@@ -345,19 +346,31 @@ public final class HudExport {
         List<Line> lines = lines(report);
         Map<String, BufferedImage> icons = icons(context.sprites());
         int pages = pages(lines.size());
-        String name = target.getFileName().toString();
-        int dot = name.lastIndexOf('.');
-        String stem = dot < 0 ? name : name.substring(0, dot);
-        List<Path> files = new ArrayList<>(pages);
+        List<Path> files = cardPaths(target, pages);
         for (int page = 0; page < pages; page++) {
             BufferedImage image = page(report, lines, page, pages, icons, context.texts());
-            Path file = page == 0 ? target : target.resolveSibling(stem + "_" + (page + 1) + ".png");
+            Path file = files.get(page);
             if (!ImageIO.write(image, "png", file.toFile())) {
                 throw new IOException("No PNG writer");
             }
-            files.add(file);
         }
         return files;
+    }
+
+    public static List<Path> cardPaths(Path target, int pages) {
+        List<Path> files = new ArrayList<>(pages);
+        files.add(target);
+        String stem = stem(target);
+        for (int page = 2; page <= pages; page++) {
+            files.add(target.resolveSibling(stem + "_" + page + ".png"));
+        }
+        return files;
+    }
+
+    private static String stem(Path target) {
+        String name = target.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? name : name.substring(0, dot);
     }
 
     private static Map<String, BufferedImage> icons(Map<String, Identifier> sprites) {

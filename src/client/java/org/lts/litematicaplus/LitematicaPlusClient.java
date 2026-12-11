@@ -38,6 +38,7 @@ public final class LitematicaPlusClient implements ClientModInitializer {
         LitematicaPlusConfig.load();
         Substitutes.load();
         Session.init();
+        WorldProfileCommand.register();
         Hotkeys.register();
         MaterialHud.register();
         try {
@@ -61,7 +62,7 @@ public final class LitematicaPlusClient implements ClientModInitializer {
             BoxRenderer.close();
         });
         HudElementRegistry.addFirst(Identifier.fromNamespaceAndPath(MOD_ID, "overlay"),
-                (graphics, tickCounter) -> InfoHud.render(Minecraft.getInstance(), graphics));
+                graphics -> InfoHud.render(Minecraft.getInstance(), graphics));
         LOGGER.ready();
     }
 

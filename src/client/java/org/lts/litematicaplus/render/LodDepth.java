@@ -10,8 +10,7 @@ import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
-import com.mojang.renderpearl.backend.opengl.GlStateManager;
-import com.mojang.renderpearl.backend.opengl.GlTexture;
+import com.mojang.renderpearl.backend.opengl.GlTextureView;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import org.joml.Matrix4f;
@@ -125,7 +124,7 @@ public final class LodDepth {
     public static GpuTextureView merge(RenderTarget target, VoxyLod.Frame frame) {
         GpuTextureView fallback = target.getDepthTextureView();
         GpuTexture depth = target.getDepthTexture();
-        if (frame == null || failed || depth == null || !GraphicsBackend.openGl() || !(depth instanceof GlTexture)) {
+        if (frame == null || failed || depth == null || !GraphicsBackend.openGl() || !(fallback instanceof GlTextureView)) {
             return fallback;
         }
         try {
@@ -175,7 +174,7 @@ public final class LodDepth {
     }
 
     private static void ensureFramebuffer() {
-        int texture = ((GlTexture) merged).glId();
+        int texture = ((GlTextureView) mergedView).glId();
         if (framebuffer != 0 && framebufferTexture == texture) {
             return;
         }
@@ -255,48 +254,64 @@ public final class LodDepth {
             int previousDraw = GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
             int previousRead = GL11C.glGetInteger(GL30C.GL_READ_FRAMEBUFFER_BINDING);
             boolean stencil = GL11C.glIsEnabled(GL11C.GL_STENCIL_TEST);
-            GlStateManager._activeTexture(GL13C.GL_TEXTURE0);
+            boolean scissor = GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST);
+            boolean cull = GL11C.glIsEnabled(GL11C.GL_CULL_FACE);
+            boolean depthTest = GL11C.glIsEnabled(GL11C.GL_DEPTH_TEST);
+            boolean depthMask = GL11C.glGetBoolean(GL11C.GL_DEPTH_WRITEMASK);
+            int previousDepthFunction = GL11C.glGetInteger(GL11C.GL_DEPTH_FUNC);
+
             GL13C.glActiveTexture(GL13C.GL_TEXTURE0);
             int previousTexture = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
             int previousSampler = GL11C.glGetInteger(GL33C.GL_SAMPLER_BINDING);
             int depthFunction = reverse ? GL11C.GL_GEQUAL : GL11C.GL_LEQUAL;
             try {
-                GlStateManager._glBindFramebuffer(GL30C.GL_FRAMEBUFFER, framebuffer);
+
                 GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, framebuffer);
-                GlStateManager._viewport(0, 0, width, height);
-                GlStateManager._disableScissorTest();
+                GL11C.glViewport(0, 0, width, height);
+
                 GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
-                GlStateManager._disableCull();
+
                 GL11C.glDisable(GL11C.GL_CULL_FACE);
                 GL11C.glDisable(GL11C.GL_STENCIL_TEST);
-                GlStateManager._enableDepthTest();
+
                 GL11C.glEnable(GL11C.GL_DEPTH_TEST);
-                GlStateManager._depthFunc(depthFunction);
+
                 GL11C.glDepthFunc(depthFunction);
-                GlStateManager._depthMask(true);
+
                 GL11C.glDepthMask(true);
-                GlStateManager._glUseProgram(program);
-                GlStateManager._bindTexture(frame.depthTexture());
+                GL20C.glUseProgram(program);
+
                 GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, frame.depthTexture());
                 GL33C.glBindSampler(0, sampler);
-                GlStateManager._glBindVertexArray(vertexArray);
-                GlStateManager._drawArrays(GL11C.GL_TRIANGLES, 0, 3);
+                GL30C.glBindVertexArray(vertexArray);
+                GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 3);
             } finally {
                 GL33C.glBindSampler(0, previousSampler);
-                GlStateManager._bindTexture(previousTexture);
+
                 GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, previousTexture);
-                GlStateManager._activeTexture(previousUnit);
+
                 GL13C.glActiveTexture(previousUnit);
-                GlStateManager._glBindVertexArray(previousArray);
-                GlStateManager._glUseProgram(previousProgram);
+                GL30C.glBindVertexArray(previousArray);
+                GL20C.glUseProgram(previousProgram);
+                GL11C.glDepthMask(depthMask);
+                GL11C.glDepthFunc(previousDepthFunction);
+                if (!depthTest) {
+                    GL11C.glDisable(GL11C.GL_DEPTH_TEST);
+                }
+                if (scissor) {
+                    GL11C.glEnable(GL11C.GL_SCISSOR_TEST);
+                }
+                if (cull) {
+                    GL11C.glEnable(GL11C.GL_CULL_FACE);
+                }
                 if (stencil) {
                     GL11C.glEnable(GL11C.GL_STENCIL_TEST);
                 }
-                GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, previousDraw);
+
                 GL30C.glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, previousDraw);
-                GlStateManager._glBindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, previousRead);
+
                 GL30C.glBindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, previousRead);
-                GlStateManager._viewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
+                GL11C.glViewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
             }
         }
     }

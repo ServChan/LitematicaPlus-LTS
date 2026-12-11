@@ -29,7 +29,8 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
-import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.resources.Identifier;
 import org.lts.litematicaplus.LitematicaPlusClient;
 import org.lts.litematicaplus.LitematicaPlusConfig;
@@ -72,7 +73,7 @@ public final class PreviewService {
     public static final class Entry {
         private Status status = Status.LOADING;
         private Identifier id;
-        private DynamicTexture texture;
+        private TextureResources texture;
         private int textureSize;
         private boolean simplified;
 
@@ -292,6 +293,7 @@ public final class PreviewService {
         if (entry.id != null) {
             minecraft.getTextureManager().release(entry.id);
             entry.id = null;
+            entry.texture.close();
             entry.texture = null;
             entry.textureSize = 0;
         }
@@ -442,23 +444,28 @@ public final class PreviewService {
                 return;
             }
             try {
-                if (entry.texture == null || entry.textureSize != size) {
-                    release(minecraft, entry);
-                    NativeImage image = new NativeImage(size, size, false);
-                    DynamicTexture texture = new DynamicTexture(() -> "LitematicaPlus schematic preview", image);
-                    Identifier id = Identifier.fromNamespaceAndPath(LitematicaPlusClient.MOD_ID,
-                            "preview/" + ++textureCounter);
-                    minecraft.getTextureManager().register(id, texture);
-                    entry.id = id;
-                    entry.texture = texture;
-                    entry.textureSize = size;
+                try (NativeImage image = new NativeImage(size, size, false)) {
+                    MemoryUtil.memIntBuffer(image.getPointer(), abgr.length).put(abgr);
+                    if (entry.texture == null || entry.textureSize != size) {
+                        release(minecraft, entry);
+                        Identifier id = Identifier.fromNamespaceAndPath(LitematicaPlusClient.MOD_ID,
+                                "preview/" + ++textureCounter);
+                        TextureResources texture = TextureResources.from2dImage(
+                                () -> "LitematicaPlus schematic preview", image);
+                        try {
+                            minecraft.getTextureManager().registerProvider(id, new ExternalTextureProvider(texture));
+                        } catch (RuntimeException exception) {
+                            texture.close();
+                            throw exception;
+                        }
+                        entry.id = id;
+                        entry.texture = texture;
+                        entry.textureSize = size;
+                    } else {
+                        com.mojang.blaze3d.systems.RenderSystem.getDevice().createCommandEncoder()
+                                .writeToTexture(entry.texture.texture(), image.getPixelBytes(), 0, 0, 0, 0, size, size);
+                    }
                 }
-                NativeImage pixels = entry.texture.getPixels();
-                if (pixels == null) {
-                    return;
-                }
-                MemoryUtil.memIntBuffer(pixels.getPointer(), abgr.length).put(abgr);
-                entry.texture.upload();
                 entry.simplified = simplified;
                 entry.status = Status.READY;
             } catch (RuntimeException exception) {

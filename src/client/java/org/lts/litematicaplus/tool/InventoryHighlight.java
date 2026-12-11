@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -63,6 +64,7 @@ public final class InventoryHighlight {
         if (ticks++ % REFRESH_TICKS != 0) {
             return;
         }
+        ClientLevel level = minecraft.level;
         boolean everything = minecraft.player.hasInfiniteMaterials();
         Reference2LongMap<Item> carried = MaterialList.countTopLevel(minecraft.player.getInventory());
         Vec3 eye = minecraft.player.getEyePosition();
@@ -80,7 +82,8 @@ public final class InventoryHighlight {
                 any |= filter[i];
             }
             if (any) {
-                found.addAll(GhostEngine.get().nearestMismatches(runtime, eye, LIMIT, TYPES, filter));
+                PlannedSupport support = new PlannedSupport(level, minecraft.player, runtime.volume(), carried);
+                found.addAll(GhostEngine.get().nearestMismatches(runtime, eye, LIMIT, TYPES, filter, support::supports));
             }
         }
         found.sort(Comparator.comparingDouble(GhostEngine.Mismatch::distanceSquared));
@@ -90,4 +93,5 @@ public final class InventoryHighlight {
         }
         positions = List.copyOf(next);
     }
+
 }

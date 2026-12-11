@@ -464,11 +464,13 @@ public final class PlacementEditorScreen extends Screen {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractBackground(GuiGraphicsExtractor graphics) {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
         graphics.fill(this.panelX, 0, this.width, this.height, Theme.HUD_BACKGROUND);
         graphics.fill(this.panelX, 0, this.panelX + 1, this.height, Theme.BORDER);
         int x = this.panelX + PANEL_PADDING;
@@ -505,7 +507,7 @@ public final class PlacementEditorScreen extends Screen {
             graphics.outline(northX, 3, northWidth, 13, Theme.BORDER);
             graphics.centeredText(this.font, north, this.panelX / 2, 6, Theme.TEXT_BRIGHT);
         }
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        super.extractRenderState(graphics);
     }
 
     @Override

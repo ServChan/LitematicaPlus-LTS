@@ -160,9 +160,28 @@ class MaterialExportTest {
     @Test
     void exportsInTheSameSecondDoNotOverwriteEachOther(@TempDir Path directory) throws IOException {
         Path first = directory.resolve("house_2026-09-30_20-00-00.csv");
-        assertEquals(first, MaterialExport.unique(first));
-        Files.writeString(first, "a");
-        Path second = MaterialExport.unique(first);
-        assertEquals("house_2026-09-30_20-00-00-2.csv", second.getFileName().toString());
+        MaterialExport.writeUnique(first, List::of, target -> {
+            MaterialExport.writeUnique(first, List::of, second -> Files.writeString(second, "b"));
+            Files.writeString(target, "a");
+        });
+        assertEquals("a", Files.readString(first));
+        assertEquals("b", Files.readString(directory.resolve("house_2026-09-30_20-00-00-2.csv")));
+    }
+
+    @Test
+    void litematicaExportPreservesAnExistingJsonExport(@TempDir Path directory) throws IOException {
+        MaterialReport report = report();
+        Path json = directory.resolve("house.json");
+        Files.writeString(json, MaterialExport.json(report));
+
+        MaterialExport.Format format = MaterialExport.Format.LITEMATICA;
+        Path first = directory.resolve("house.txt");
+        Path saved = MaterialExport.writeUnique(first, target -> MaterialExport.outputs(format, report, target),
+                target -> MaterialExport.write(report, LABELS, format, target));
+
+        assertEquals(directory.resolve("house-2.txt"), saved);
+        assertEquals(MaterialExport.json(report), Files.readString(json));
+        assertTrue(Files.size(directory.resolve("house-2.json")) > 0L);
+        assertFalse(Files.exists(first));
     }
 }

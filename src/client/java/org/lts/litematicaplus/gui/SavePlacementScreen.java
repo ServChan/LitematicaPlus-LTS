@@ -146,7 +146,9 @@ final class SavePlacementScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
         graphics.fill(0, 0, this.width, this.height, Theme.SIDEBAR);
         int width = Math.min(WIDTH, this.width - 32);
         Ui.clipped(graphics, this.font, this.title.getString(), this.panelX, this.topY, width, Theme.TEXT_BRIGHT);
@@ -154,7 +156,7 @@ final class SavePlacementScreen extends Screen {
                 this.topY + 12, width, Theme.TEXT_DIM);
         Ui.wrapped(graphics, this.font, this.status, this.panelX, this.topY + 26 + (Theme.CONTROL_HEIGHT + 4) * 3 + 8
                 + Theme.CONTROL_HEIGHT + 6, width, 2, this.statusColor, mouseX, mouseY);
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        super.extractRenderState(graphics);
     }
 
     @Override

@@ -60,7 +60,7 @@ public final class ZoneChat {
             return Component.translatable("litematicaplus.zones.problem_no_team");
         }
         String head = ZoneProtocol.head(template);
-        if (player.connection.getCommands().getRoot().getChild(head) == null) {
+        if (player.connection.commandSuggestions().parse(head, player.connection.getSuggestionsProvider()).parseResults().getContext().getNodes().isEmpty()) {
             return Component.translatable("litematicaplus.zones.problem_no_command", "/" + head);
         }
         return null;

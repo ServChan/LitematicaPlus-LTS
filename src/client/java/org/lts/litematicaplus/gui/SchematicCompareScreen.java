@@ -233,12 +233,14 @@ final class SchematicCompareScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
         graphics.fill(0, 0, this.width, this.height, Theme.SIDEBAR);
         Ui.clipped(graphics, this.font, this.title.getString(), this.panelX, MARGIN, this.panelWidth, Theme.TEXT_BRIGHT);
         Ui.wrapped(graphics, this.font, this.status, this.panelX, this.summaryY, this.panelWidth, 2, this.statusColor,
                 mouseX, mouseY);
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        super.extractRenderState(graphics);
     }
 
     @Override

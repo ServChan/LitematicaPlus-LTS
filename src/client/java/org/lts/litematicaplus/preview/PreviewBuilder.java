@@ -216,7 +216,7 @@ public final class PreviewBuilder {
             long packed = quad.packedUV(i);
             uv[i * 2] = normalize(UVPair.unpackU(packed), u0, u1);
             uv[i * 2 + 1] = normalize(UVPair.unpackV(packed), v0, v1);
-            argb[i] = instance.getColor(i);
+            argb[i] = instance.getColor();
         }
         PreviewModel.Texture texture = texture(sprite);
         builder.quad(xyz, uv, argb, builder.texture(texture), quad.materialInfo().layer().translucent());

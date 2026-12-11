@@ -15,6 +15,9 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 public final class ListPanel<T> extends AbstractWidget {
+    private static final int SCROLLBAR_WIDTH = 6;
+    private static final int SCROLLBAR_GUTTER = 8;
+
     @FunctionalInterface
     public interface RowRenderer<T> {
         void render(GuiGraphicsExtractor graphics, Font font, T item, int x, int y, int width, int height,
@@ -26,6 +29,8 @@ public final class ListPanel<T> extends AbstractWidget {
     private List<T> items = List.of();
     private int selected = -1;
     private int scroll;
+    private int columns = 1;
+    private boolean draggingBar;
     private Consumer<T> onSelect = item -> { };
     private Consumer<T> onActivate = item -> { };
     private Consumer<T> onPress;
@@ -37,6 +42,12 @@ public final class ListPanel<T> extends AbstractWidget {
         super(x, y, width, height, narration);
         this.rowHeight = rowHeight;
         this.renderer = renderer;
+    }
+
+    public ListPanel<T> columns(int count) {
+        this.columns = Math.max(1, count);
+        clampScroll();
+        return this;
     }
 
     public ListPanel<T> onSelect(Consumer<T> listener) {
@@ -77,6 +88,13 @@ public final class ListPanel<T> extends AbstractWidget {
         return this.items;
     }
 
+    List<T> visibleItems() {
+        int first = Math.min(this.items.size(), this.scroll / this.rowHeight * this.columns);
+        int last = Math.min(this.items.size(),
+                ((this.scroll + Math.max(0, getHeight() - 3)) / this.rowHeight + 1) * this.columns);
+        return this.items.subList(first, last);
+    }
+
     public T selectedItem() {
         return this.selected >= 0 && this.selected < this.items.size() ? this.items.get(this.selected) : null;
     }
@@ -105,8 +123,8 @@ public final class ListPanel<T> extends AbstractWidget {
         clampScroll();
     }
 
-    private int maxScroll() {
-        return Math.max(0, this.items.size() * this.rowHeight - (getHeight() - 2));
+    public int maxScroll() {
+        return Math.max(0, ((this.items.size() + this.columns - 1) / this.columns) * this.rowHeight - (getHeight() - 2));
     }
 
     private void clampScroll() {
@@ -117,7 +135,7 @@ public final class ListPanel<T> extends AbstractWidget {
         if (this.selected < 0) {
             return;
         }
-        int top = this.selected * this.rowHeight;
+        int top = (this.selected / this.columns) * this.rowHeight;
         int bottom = top + this.rowHeight;
         int view = getHeight() - 2;
         if (top < this.scroll) {
@@ -128,61 +146,98 @@ public final class ListPanel<T> extends AbstractWidget {
         clampScroll();
     }
 
+    private void scrollToMouse(double mouseY) {
+        int max = maxScroll();
+        if (max <= 0) {
+            return;
+        }
+        int innerHeight = Math.max(1, getHeight() - 2);
+        int thumb = Math.max(18, (int) ((long) innerHeight * innerHeight / (innerHeight + max)));
+        double ratio = (mouseY - getY() - 1 - thumb / 2.0) / Math.max(1.0, innerHeight - thumb);
+        this.scroll = (int) Math.round(ratio * max);
+        clampScroll();
+    }
+
     @Override
-    protected void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    protected void extractWidgetRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
+        float delta = graphics.partialTicks();
         Font font = Minecraft.getInstance().font;
         int x = getX();
         int y = getY();
         int width = getWidth();
         int height = getHeight();
-        graphics.fill(x, y, x + width, y + height, Theme.SURFACE);
-        graphics.outline(x, y, width, height, isFocused() ? Theme.FOCUS : Theme.BORDER);
+        graphics.fill(x, y, x + width, y + height, Theme.MENU_PANEL);
+        graphics.outline(x, y, width, height, isFocused() ? Theme.FOCUS : Theme.MENU_BORDER);
         if (this.items.isEmpty()) {
             int centerY = y + height / 2;
-            graphics.centeredText(font, this.emptyTitle, x + width / 2, centerY - 10, Theme.TEXT);
-            graphics.textWithWordWrap(font, this.emptyHint, x + 16, centerY + 4, width - 32, Theme.TEXT_DIM, false);
+            graphics.centeredText(font, this.emptyTitle, x + width / 2, centerY - 10, Theme.TEXT_BRIGHT);
+            graphics.textWithWordWrap(font, this.emptyHint, x + 16, centerY + 4, Math.max(20, width - 32), Theme.TEXT_DIM, false);
             return;
         }
         clampScroll();
         int innerX = x + 1;
         int innerY = y + 1;
-        int innerWidth = width - 2 - (maxScroll() > 0 ? 5 : 0);
+        int innerWidth = contentWidth();
         int innerHeight = height - 2;
         graphics.enableScissor(innerX, innerY, x + width - 1, innerY + innerHeight);
-        int first = Math.max(0, this.scroll / this.rowHeight);
-        int last = Math.min(this.items.size(), (this.scroll + innerHeight) / this.rowHeight + 1);
+        int first = (this.scroll / this.rowHeight) * this.columns;
+        int last = Math.min(this.items.size(), ((this.scroll + innerHeight) / this.rowHeight + 1) * this.columns);
         for (int index = first; index < last; index++) {
-            int rowY = innerY + index * this.rowHeight - this.scroll;
-            boolean hovered = mouseX >= innerX && mouseX < innerX + innerWidth && mouseY >= Math.max(rowY, innerY)
-                    && mouseY < Math.min(rowY + this.rowHeight, innerY + innerHeight);
+            int col = index % this.columns;
+            int cellX = innerX + innerWidth * col / this.columns;
+            int cellWidth = innerX + innerWidth * (col + 1) / this.columns - cellX;
+            int rowY = innerY + index / this.columns * this.rowHeight - this.scroll;
+            boolean hovered = !this.draggingBar && mouseX >= cellX && mouseX < cellX + cellWidth
+                    && mouseY >= Math.max(rowY, innerY) && mouseY < Math.min(rowY + this.rowHeight, innerY + innerHeight);
             boolean isSelected = index == this.selected;
-            if (isSelected) {
-                graphics.fill(innerX, rowY, innerX + innerWidth, rowY + this.rowHeight, Theme.SURFACE_SELECTED);
-                graphics.fill(innerX, rowY, innerX + 2, rowY + this.rowHeight, Theme.ACCENT_DARK);
-            } else if (hovered) {
-                graphics.fill(innerX, rowY, innerX + innerWidth, rowY + this.rowHeight, Theme.SURFACE_HOVER);
+            if (this.columns == 1) {
+                if (isSelected) {
+                    graphics.fill(cellX, rowY, cellX + cellWidth, rowY + this.rowHeight, Theme.SURFACE_SELECTED);
+                    graphics.fill(cellX, rowY, cellX + 2, rowY + this.rowHeight, Theme.MENU_ACCENT);
+                } else if (hovered) {
+                    graphics.fill(cellX, rowY, cellX + cellWidth, rowY + this.rowHeight, Theme.SURFACE_HOVER);
+                }
             }
-            this.renderer.render(graphics, font, this.items.get(index), innerX, rowY, innerWidth, this.rowHeight,
+            this.renderer.render(graphics, font, this.items.get(index), cellX, rowY, cellWidth, this.rowHeight,
                     isSelected, hovered);
         }
         graphics.disableScissor();
         int max = maxScroll();
         if (max > 0) {
-            int trackX = x + width - 5;
-            graphics.fill(trackX + 1, innerY, trackX + 2, innerY + innerHeight, Theme.DIVIDER);
-            int thumb = Math.max(16, (int) ((long) innerHeight * innerHeight / (innerHeight + max)));
+            int trackX = x + width - SCROLLBAR_WIDTH - 1;
+            graphics.fill(trackX, innerY, trackX + SCROLLBAR_WIDTH, innerY + innerHeight, Theme.TRACK);
+            int thumb = Math.max(18, (int) ((long) innerHeight * innerHeight / (innerHeight + max)));
             int thumbY = innerY + Math.round((float) this.scroll / max * (innerHeight - thumb));
-            graphics.fill(trackX, thumbY, trackX + 3, thumbY + thumb, Theme.BORDER_STRONG);
+            boolean barHot = this.draggingBar || mouseX >= trackX - 2 && mouseX < x + width && mouseY >= innerY
+                    && mouseY < innerY + innerHeight;
+            graphics.fill(trackX + 1, thumbY, trackX + SCROLLBAR_WIDTH - 1, thumbY + thumb,
+                    barHot ? Theme.MENU_ACCENT : Theme.BORDER_STRONG);
         }
+    }
+
+    private int contentWidth() {
+        return getWidth() - 2 - (maxScroll() > 0 ? SCROLLBAR_GUTTER : 0);
     }
 
     @Override
     public void onClick(MouseButtonEvent event, boolean doubleClick) {
-        int index = (int) ((event.y() - getY() - 1 + this.scroll) / this.rowHeight);
-        if (event.y() < getY() + 1 || index < 0 || index >= this.items.size()) {
+        int max = maxScroll();
+        int width = contentWidth();
+        int offset = (int) Math.floor(event.x() - getX() - 1);
+        if (max > 0 && offset >= width) {
+            this.draggingBar = true;
+            scrollToMouse(event.y());
             return;
         }
-        if (maxScroll() > 0 && event.x() >= getX() + getWidth() - 6) {
+        this.draggingBar = false;
+        if (event.y() < getY() + 1 || offset < 0 || offset >= width) {
+            return;
+        }
+        int row = (int) ((event.y() - getY() - 1 + this.scroll) / this.rowHeight);
+        int index = row * this.columns + ((offset + 1) * this.columns - 1) / width;
+        if (index < 0 || index >= this.items.size()) {
             return;
         }
         boolean same = index == this.selected;
@@ -198,13 +253,15 @@ public final class ListPanel<T> extends AbstractWidget {
 
     @Override
     protected void onDrag(MouseButtonEvent event, double dx, double dy) {
-        int max = maxScroll();
-        if (max > 0 && event.x() >= getX() + getWidth() - 8) {
-            int innerHeight = getHeight() - 2;
-            double ratio = (event.y() - getY() - 1) / Math.max(1.0, innerHeight);
-            this.scroll = (int) Math.round(ratio * max);
-            clampScroll();
+        if (this.draggingBar || maxScroll() > 0 && event.x() >= getX() + getWidth() - SCROLLBAR_GUTTER - 2) {
+            this.draggingBar = true;
+            scrollToMouse(event.y());
         }
+    }
+
+    @Override
+    public void onRelease(MouseButtonEvent event) {
+        this.draggingBar = false;
     }
 
     @Override
@@ -226,13 +283,17 @@ public final class ListPanel<T> extends AbstractWidget {
         int key = event.key();
         int next = this.selected;
         if (key == InputConstants.KEY_UP) {
-            next = Math.max(0, this.selected - 1);
+            next = Math.max(0, this.selected - this.columns);
         } else if (key == InputConstants.KEY_DOWN) {
+            next = Math.min(this.items.size() - 1, this.selected < 0 ? 0 : this.selected + this.columns);
+        } else if (this.columns > 1 && key == InputConstants.KEY_LEFT) {
+            next = Math.max(0, this.selected - 1);
+        } else if (this.columns > 1 && key == InputConstants.KEY_RIGHT) {
             next = Math.min(this.items.size() - 1, this.selected + 1);
         } else if (key == InputConstants.KEY_PAGEUP) {
-            next = Math.max(0, this.selected - page);
+            next = Math.max(0, this.selected - page * this.columns);
         } else if (key == InputConstants.KEY_PAGEDOWN) {
-            next = Math.min(this.items.size() - 1, Math.max(0, this.selected) + page);
+            next = Math.min(this.items.size() - 1, Math.max(0, this.selected) + page * this.columns);
         } else if (key == InputConstants.KEY_HOME) {
             next = 0;
         } else if (key == InputConstants.KEY_END) {

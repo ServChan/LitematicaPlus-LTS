@@ -167,6 +167,19 @@ public final class SessionStore {
         return this.readOnly;
     }
 
+    public synchronized List<String> worldProfiles(String address) {
+        String prefix = address + "|";
+        return data.scopes.keySet().stream().filter(key -> key.startsWith(prefix)).map(key -> {
+            String scope = key.substring(prefix.length());
+            int end = scope.indexOf('|');
+            if (end < 0) {
+                return "legacy";
+            }
+            String profile = scope.substring(0, end);
+            return profile.startsWith("world:") ? profile.substring(6) : profile;
+        }).distinct().sorted().toList();
+    }
+
     public synchronized ScopeData scope(String key) {
         return scope(key, null);
     }

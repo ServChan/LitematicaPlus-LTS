@@ -178,6 +178,7 @@ public final class LitematicaPlusConfig {
     public String zoneTransport = "MESSAGE";
     public String zoneCommand = "";
     public boolean zoneHideMessages = true;
+    public Map<String, String> remoteWorldProfiles = new LinkedHashMap<>();
 
     public static void load() {
         Path configPath = configPath();
@@ -367,6 +368,9 @@ public final class LitematicaPlusConfig {
 
     static LitematicaPlusConfig sanitize(LitematicaPlusConfig config) {
         config.configVersion = CURRENT_CONFIG_VERSION;
+        if (config.remoteWorldProfiles == null) {
+            config.remoteWorldProfiles = new LinkedHashMap<>();
+        }
         config.ghostAlpha = (float) clamp(config.ghostAlpha, 0.2, 1.0);
         config.overlayFillAlpha = (float) clamp(config.overlayFillAlpha, 0.0, 1.0);
         config.overlayLineAlpha = (float) clamp(config.overlayLineAlpha, 0.0, 1.0);

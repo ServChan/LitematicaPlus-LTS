@@ -17,7 +17,6 @@ import net.minecraft.world.item.FireworkRocketItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.PlaceOnWaterBlockItem;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ButtonBlock;
 import net.minecraft.world.level.block.CakeBlock;
@@ -132,7 +131,7 @@ public final class EasyPlace {
             sessionPlaced = true;
             return;
         }
-        GhostRaycast.Hit hit = GhostRaycast.trace(minecraft, candidate -> isActionable(minecraft, candidate));
+        GhostRaycast.Hit hit = findTarget(minecraft);
         if (hit != null) {
             sessionPlaced = true;
             attempt(minecraft, hit, config, true);
@@ -199,7 +198,7 @@ public final class EasyPlace {
             return false;
         }
         boolean target = config.entityPlacement && EntityAssist.hasTarget(minecraft)
-                || GhostRaycast.trace(minecraft, candidate -> isActionable(minecraft, candidate)) != null;
+                || findTarget(minecraft) != null;
         if (target) {
             sessionConsumed = true;
             requested = true;
@@ -233,17 +232,24 @@ public final class EasyPlace {
         return true;
     }
 
-    public static boolean isPlaceable(Minecraft minecraft, GhostRaycast.Hit hit) {
-        return isActionable(minecraft, hit);
+    public static GhostRaycast.Hit findTarget(Minecraft minecraft) {
+        LitematicaPlusConfig config = LitematicaPlusConfig.current();
+        return GhostRaycast.tracePreferred(minecraft, hit -> {
+            Step step = actionableStep(minecraft, hit, config);
+            if (step == Step.NONE) {
+                return GhostRaycast.Priority.SKIP;
+            }
+            return step == Step.PLACE && resolveItem(minecraft, hit.state(), config) == Items.AIR
+                    ? GhostRaycast.Priority.FALLBACK : GhostRaycast.Priority.PREFERRED;
+        });
     }
 
-    private static boolean isActionable(Minecraft minecraft, GhostRaycast.Hit hit) {
+    private static Step actionableStep(Minecraft minecraft, GhostRaycast.Hit hit, LitematicaPlusConfig config) {
         ClientLevel level = minecraft.level;
         if (level == null || recentlyClicked(hit.pos()) || BreakAssist.clearing(hit.pos())) {
-            return false;
+            return Step.NONE;
         }
-        return classify(minecraft, level, hit.pos(), hit.state(), level.getBlockState(hit.pos()),
-                LitematicaPlusConfig.current()) != Step.NONE;
+        return classify(minecraft, level, hit.pos(), hit.state(), level.getBlockState(hit.pos()), config);
     }
 
     private static Step classify(Minecraft minecraft, ClientLevel level, BlockPos pos, BlockState target, BlockState world,
@@ -259,7 +265,7 @@ public final class EasyPlace {
             return Step.NONE;
         }
         Item item = InventoryHelper.itemFor(target);
-        if (!(item instanceof BlockItem) || item instanceof PlaceOnWaterBlockItem) {
+        if (!(item instanceof BlockItem) || item == Items.LILY_PAD) {
             return Step.NONE;
         }
         if (target.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
@@ -279,14 +285,18 @@ public final class EasyPlace {
 
     static boolean supported(ClientLevel level, BlockPos pos, BlockState target) {
         try {
-            if (target.getBlock() instanceof FallingBlock && pos.getY() > level.getMinY()
-                    && FallingBlock.isFree(level.getBlockState(pos.below()))) {
-                return false;
-            }
-            return target.canSurvive(level, pos);
+            return hasWorldSupport(level, pos, target);
         } catch (RuntimeException exception) {
             return true;
         }
+    }
+
+    static boolean hasWorldSupport(net.minecraft.world.level.LevelReader level, BlockPos pos, BlockState target) {
+        if (target.getBlock() instanceof FallingBlock && pos.getY() > level.getMinY()
+                && FallingBlock.isFree(level.getBlockState(pos.below()))) {
+            return false;
+        }
+        return target.canSurvive(level, pos);
     }
 
     public static boolean isInteractable(ClientLevel level, BlockPos pos, BlockState state) {
@@ -346,7 +356,7 @@ public final class EasyPlace {
             return Outcome.SKIPPED;
         }
         GhostRaycast.Hit hit = new GhostRaycast.Hit(pos.immutable(), target, MismatchType.MISSING);
-        if (!isActionable(minecraft, hit)) {
+        if (actionableStep(minecraft, hit, config) == Step.NONE) {
             return Outcome.SKIPPED;
         }
         return attempt(minecraft, hit, config, false) ? Outcome.ACTED : Outcome.FAILED;
@@ -575,7 +585,7 @@ public final class EasyPlace {
         }
         RECENT.remove(pos);
         GhostRaycast.Hit hit = new GhostRaycast.Hit(pos, target, MismatchType.MISSING);
-        if (isActionable(minecraft, hit)) {
+        if (actionableStep(minecraft, hit, config) != Step.NONE) {
             attempt(minecraft, hit, config, true);
         }
     }

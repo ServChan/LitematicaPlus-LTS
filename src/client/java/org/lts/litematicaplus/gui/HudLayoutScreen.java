@@ -178,11 +178,13 @@ public final class HudLayoutScreen extends Screen {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractBackground(GuiGraphicsExtractor graphics) {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
         int left = (this.width - TOOLBAR_WIDTH) / 2;
         Ui.panel(graphics, left - 8, this.toolbarTop - 8, TOOLBAR_WIDTH + 16, 24 + (Theme.CONTROL_HEIGHT + 4) * 3 + 12);
         Ui.wrapped(graphics, this.font, Component.translatable("litematicaplus.hud_layout.hint"), left, this.toolbarTop,
@@ -204,7 +206,7 @@ public final class HudLayoutScreen extends Screen {
         int y = panelTop();
         boolean hot = this.dragging || overPanel(mouseX, mouseY);
         graphics.outline(x - 1, y - 1, this.panel.width() + 2, this.panelHeight + 2, hot ? Theme.FOCUS : Theme.ACCENT_DARK);
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        super.extractRenderState(graphics);
     }
 
     @Override

@@ -12,6 +12,7 @@ import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.storage.LevelResource;
 import org.lts.litematicaplus.engine.GhostEngine;
 import org.lts.litematicaplus.placement.PlacementManager;
@@ -26,8 +27,6 @@ public final class Session {
     private static boolean dirty;
     private static boolean restoring;
     private static int saveCooldown;
-    private static volatile boolean seedKnown;
-    private static volatile long seed;
 
     private Session() {
     }
@@ -151,16 +150,24 @@ public final class Session {
     }
 
     private static String legacyScope(Minecraft minecraft) {
-        return minecraft.level == null ? null : address(minecraft) + "|" + dimension(minecraft);
-    }
-
-    public static void setSeed(long value) {
-        seed = value;
-        seedKnown = true;
+        return minecraft.level == null || minecraft.getCurrentServer() != null
+                ? null : address(minecraft) + "|" + dimension(minecraft);
     }
 
     public static String seedSuffix() {
-        return seedKnown ? "|seed:" + Long.toUnsignedString(seed, 16) : "";
+        Minecraft client = Minecraft.getInstance();
+        var server = client.getSingleplayerServer();
+        if (server != null && client.level != null) {
+            var level = server.getLevel(client.level.dimension());
+            if (level != null) {
+                return "|seed:" + Long.toUnsignedString(BiomeManager.obfuscateSeed(level.getSeed()), 16);
+            }
+        }
+        String profile = WorldProfileCommand.current(client);
+        if (profile.equals("legacy")) {
+            return "";
+        }
+        return profile.startsWith("seed:") ? "|" + profile : "|world:" + profile;
     }
 
     public static String world(Minecraft minecraft) {
