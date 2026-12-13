@@ -44,6 +44,7 @@ final class PlacementsView extends TabView {
     private int removeArmed;
     private boolean regionsPage;
     private boolean gridPage;
+    private boolean actionsPage;
     private String regionPage;
     private int detailX;
     private int detailWidth;
@@ -97,6 +98,7 @@ final class PlacementsView extends TabView {
                     this.removeArmed = 0;
                     this.regionsPage = false;
                     this.gridPage = false;
+                    this.actionsPage = false;
                     this.regionPage = null;
                     this.screen.refresh();
                 }));
@@ -132,6 +134,11 @@ final class PlacementsView extends TabView {
             return;
         }
         this.gridPage = false;
+        if (this.actionsPage && schematic != null) {
+            addActionsPage(selected, x);
+            return;
+        }
+        this.actionsPage = false;
         if (this.regionsPage && hasRegions) {
             add(FlatButton.secondary(x, this.top, Math.min(90, this.detailWidth), tr("litematicaplus.placements.back"),
                     button -> {
@@ -205,41 +212,38 @@ final class PlacementsView extends TabView {
             this.failTop = y;
             y += 24;
         }
-        if (schematic != null && bottomY - y >= (Theme.CONTROL_HEIGHT + 4) * 2) {
+        int secondaryCount = schematic == null ? 0 : (AxiomBridge.available() ? 4 : 3);
+        int secondaryNeeded = secondaryCount * (Theme.CONTROL_HEIGHT + 4);
+        int regionMin = hasRegions ? Theme.CONTROL_HEIGHT + 4 : 0;
+        boolean inlineSecondary = schematic != null && bottomY - y >= secondaryNeeded + regionMin + Theme.CONTROL_HEIGHT + 4;
+        if (inlineSecondary) {
             add(FlatButton.secondary(x, bottomY - Theme.CONTROL_HEIGHT - 4, this.detailWidth, gridLabel(selected),
                     button -> {
                         this.gridPage = true;
                         this.screen.refresh();
                     }));
             bottomY -= Theme.CONTROL_HEIGHT + 4;
-        }
-        if (schematic != null && AxiomBridge.available() && bottomY - y >= (Theme.CONTROL_HEIGHT + 4) * 2) {
-            int axiomY = bottomY - Theme.CONTROL_HEIGHT - 4;
-            FlatButton send = add(FlatButton.secondary(x, axiomY, half, tr("litematicaplus.axiom.send"),
-                    button -> notice(AxiomActions.sendPlacement(this.minecraft, selected))));
-            send.setTooltip(Tooltip.create(tr("litematicaplus.axiom.send.tip")));
-            send.active = !AxiomActions.busy();
-            FlatButton select = add(FlatButton.secondary(x + half + Theme.GAP, axiomY, this.detailWidth - half - Theme.GAP,
-                    tr("litematicaplus.axiom.select_placement"), button -> notice(AxiomActions.selectPlacement(selected))));
-            select.setTooltip(Tooltip.create(tr("litematicaplus.axiom.select_placement.tip")));
+            if (AxiomBridge.available()) {
+                int axiomY = bottomY - Theme.CONTROL_HEIGHT - 4;
+                FlatButton send = add(FlatButton.secondary(x, axiomY, half, tr("litematicaplus.axiom.send"),
+                        button -> notice(AxiomActions.sendPlacement(this.minecraft, selected))));
+                send.setTooltip(Tooltip.create(tr("litematicaplus.axiom.send.tip")));
+                send.active = !AxiomActions.busy();
+                FlatButton select = add(FlatButton.secondary(x + half + Theme.GAP, axiomY, this.detailWidth - half - Theme.GAP,
+                        tr("litematicaplus.axiom.select_placement"), button -> notice(AxiomActions.selectPlacement(selected))));
+                select.setTooltip(Tooltip.create(tr("litematicaplus.axiom.select_placement.tip")));
+                bottomY -= Theme.CONTROL_HEIGHT + 4;
+            }
+            addEmbedButton(selected, x, bottomY - Theme.CONTROL_HEIGHT - 4);
             bottomY -= Theme.CONTROL_HEIGHT + 4;
-        }
-        if (schematic != null && bottomY - y >= (Theme.CONTROL_HEIGHT + 4) * 2) {
-            Path file = PlacementManager.resolve(selected.file());
-            boolean shared = selected.serverId() != null || file.startsWith(SyncmaticaClient.cacheDirectory());
-            boolean supported = !shared && SchematicIo.canEmbedPlacement(file);
-            FlatButton embed = add(FlatButton.secondary(x, bottomY - Theme.CONTROL_HEIGHT - 4, this.detailWidth,
-                    tr("litematicaplus.placements.embed"), button -> embed(selected, button.shiftHeld())));
-            embed.setTooltip(Tooltip.create(tr(shared ? "litematicaplus.placements.embed.shared" : supported
-                    ? "litematicaplus.placements.embed.tip" : "litematicaplus.placements.embed.unsupported")));
-            embed.active = supported && !this.embedding;
+            addSaveAsButton(selected, x, bottomY - Theme.CONTROL_HEIGHT - 4);
             bottomY -= Theme.CONTROL_HEIGHT + 4;
-        }
-        if (schematic != null && bottomY - y >= (Theme.CONTROL_HEIGHT + 4) * 2) {
-            FlatButton bake = add(FlatButton.secondary(x, bottomY - Theme.CONTROL_HEIGHT - 4, this.detailWidth,
-                    tr("litematicaplus.placements.save_as"),
-                    button -> this.minecraft.gui.setScreen(new SavePlacementScreen(this.screen, selected))));
-            bake.setTooltip(Tooltip.create(tr("litematicaplus.placements.save_as.tip")));
+        } else if (schematic != null && bottomY - y >= Theme.CONTROL_HEIGHT + 4) {
+            add(FlatButton.secondary(x, bottomY - Theme.CONTROL_HEIGHT - 4, this.detailWidth,
+                    tr("litematicaplus.placements.more_actions"), button -> {
+                        this.actionsPage = true;
+                        this.screen.refresh();
+                    }));
             bottomY -= Theme.CONTROL_HEIGHT + 4;
         }
         if (hasRegions) {
@@ -316,9 +320,52 @@ final class PlacementsView extends TabView {
                 button -> {
                     this.regionPage = null;
                     this.gridPage = false;
+                    this.actionsPage = false;
                     this.screen.refresh();
                 }));
         return this.top + Theme.CONTROL_HEIGHT + 16;
+    }
+
+    private void addEmbedButton(SchematicPlacement selected, int x, int y) {
+        Path file = PlacementManager.resolve(selected.file());
+        boolean shared = selected.serverId() != null || file.startsWith(SyncmaticaClient.cacheDirectory());
+        boolean supported = !shared && SchematicIo.canEmbedPlacement(file);
+        FlatButton embed = add(FlatButton.secondary(x, y, this.detailWidth,
+                tr("litematicaplus.placements.embed"), button -> embed(selected, button.shiftHeld())));
+        embed.setTooltip(Tooltip.create(tr(shared ? "litematicaplus.placements.embed.shared" : supported
+                ? "litematicaplus.placements.embed.tip" : "litematicaplus.placements.embed.unsupported")));
+        embed.active = supported && !this.embedding;
+    }
+
+    private void addSaveAsButton(SchematicPlacement selected, int x, int y) {
+        FlatButton bake = add(FlatButton.secondary(x, y, this.detailWidth,
+                tr("litematicaplus.placements.save_as"),
+                button -> this.minecraft.gui.setScreen(new SavePlacementScreen(this.screen, selected))));
+        bake.setTooltip(Tooltip.create(tr("litematicaplus.placements.save_as.tip")));
+    }
+
+    private void addActionsPage(SchematicPlacement selected, int x) {
+        int y = backRow(x);
+        int half = (this.detailWidth - Theme.GAP) / 2;
+        add(FlatButton.secondary(x, y, this.detailWidth, gridLabel(selected), button -> {
+            this.actionsPage = false;
+            this.gridPage = true;
+            this.screen.refresh();
+        }));
+        y += Theme.CONTROL_HEIGHT + 4;
+        addEmbedButton(selected, x, y);
+        y += Theme.CONTROL_HEIGHT + 4;
+        addSaveAsButton(selected, x, y);
+        y += Theme.CONTROL_HEIGHT + 4;
+        if (AxiomBridge.available()) {
+            FlatButton send = add(FlatButton.secondary(x, y, half, tr("litematicaplus.axiom.send"),
+                    button -> notice(AxiomActions.sendPlacement(this.minecraft, selected))));
+            send.setTooltip(Tooltip.create(tr("litematicaplus.axiom.send.tip")));
+            send.active = !AxiomActions.busy();
+            FlatButton select = add(FlatButton.secondary(x + half + Theme.GAP, y, this.detailWidth - half - Theme.GAP,
+                    tr("litematicaplus.axiom.select_placement"), button -> notice(AxiomActions.selectPlacement(selected))));
+            select.setTooltip(Tooltip.create(tr("litematicaplus.axiom.select_placement.tip")));
+        }
     }
 
     private void addRegionEditor(PlacementManager manager, SchematicPlacement selected, String region, int x) {
@@ -488,6 +535,11 @@ final class PlacementsView extends TabView {
                     this.top + Theme.CONTROL_HEIGHT + 5);
             Ui.label(graphics, this.font, tr("litematicaplus.region.offset"), this.detailX,
                     this.top + Theme.CONTROL_HEIGHT * 2 + 21);
+            return;
+        }
+        if (this.actionsPage) {
+            Ui.label(graphics, this.font, tr("litematicaplus.placements.more_actions"), this.detailX,
+                    this.top + Theme.CONTROL_HEIGHT + 5);
             return;
         }
         if (this.gridPage) {

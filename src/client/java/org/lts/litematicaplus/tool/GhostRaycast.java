@@ -17,6 +17,12 @@ public final class GhostRaycast {
         boolean accept(Hit hit);
     }
 
+    enum Priority {
+        SKIP,
+        FALLBACK,
+        PREFERRED
+    }
+
     private GhostRaycast() {
     }
 
@@ -25,6 +31,15 @@ public final class GhostRaycast {
     }
 
     public static Hit trace(Minecraft minecraft, Filter filter, double range, boolean anyCategory) {
+        return trace(minecraft, range, anyCategory, hit -> filter.accept(hit) ? Priority.PREFERRED : Priority.SKIP);
+    }
+
+    static Hit tracePreferred(Minecraft minecraft, java.util.function.Function<Hit, Priority> priority) {
+        return trace(minecraft, 0.0, false, priority);
+    }
+
+    private static Hit trace(Minecraft minecraft, double range, boolean anyCategory,
+            java.util.function.Function<Hit, Priority> priority) {
         if (minecraft.player == null || minecraft.level == null) {
             return null;
         }
@@ -53,6 +68,7 @@ public final class GhostRaycast {
         double maxY = stepY == 0 ? Double.MAX_VALUE : (stepY > 0 ? y + 1 - eye.y : eye.y - y) * deltaY;
         double maxZ = stepZ == 0 ? Double.MAX_VALUE : (stepZ > 0 ? z + 1 - eye.z : eye.z - z) * deltaZ;
         double travelled = 0.0;
+        Hit fallback = null;
         for (int guard = 0; guard < 256 && travelled <= reach; guard++) {
             MismatchType type = engine.categoryAt(x, y, z);
             boolean wanted = anyCategory ? type != MismatchType.NONE && !body.intersects(x, y, z, x + 1.0, y + 1.0, z + 1.0)
@@ -61,8 +77,12 @@ public final class GhostRaycast {
                 BlockState state = engine.schematicStateAt(x, y, z);
                 if (state != null && !state.isAir()) {
                     Hit hit = new Hit(new BlockPos(x, y, z), state, type);
-                    if (filter.accept(hit)) {
+                    Priority choice = priority.apply(hit);
+                    if (choice == Priority.PREFERRED) {
                         return hit;
+                    }
+                    if (choice == Priority.FALLBACK && fallback == null) {
+                        fallback = hit;
                     }
                 }
             }
@@ -80,7 +100,7 @@ public final class GhostRaycast {
                 z += stepZ;
             }
         }
-        return null;
+        return fallback;
     }
 
     private static int floor(double value) {

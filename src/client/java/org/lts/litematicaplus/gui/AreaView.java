@@ -431,6 +431,10 @@ final class AreaView extends TabView {
             try {
                 Workers.save().execute(() -> {
                     try {
+                        if (result.unloadedChunks() > 0 && Files.exists(target)) {
+                            finish(tr("litematicaplus.area.partial_overwrite", result.unloadedChunks()), Theme.WARNING);
+                            return;
+                        }
                         SchematicIo.write(target, trim ? SchematicTrim.trim(result.schematic()) : result.schematic());
                         long blocks = result.schematic().metadata().totalBlocks;
                         this.minecraft.execute(() -> PlacementManager.get().invalidate(target));

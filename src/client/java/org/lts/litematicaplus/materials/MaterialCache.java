@@ -27,7 +27,7 @@ public final class MaterialCache {
     private static Snapshot current = Snapshot.EMPTY;
     private static long computedAt;
     private static boolean stale = true;
-    private static UUID computedFor;
+    private static UUID collectionTarget;
 
     private MaterialCache() {
     }
@@ -36,17 +36,30 @@ public final class MaterialCache {
         stale = true;
     }
 
-    public static Snapshot get() {
+    public static SchematicPlacement collectionTarget() {
+        PlacementManager placements = PlacementManager.get();
+        SchematicPlacement target = collectionTarget == null ? null : placements.byId(collectionTarget);
+        return target != null ? target : placements.selected();
+    }
+
+    public static void selectCollectionTarget(SchematicPlacement target) {
+        collectionTarget = target.id();
+    }
+
+    public static SchematicPlacement nextTarget(List<SchematicPlacement> choices, SchematicPlacement current,
+            boolean previous) {
+        int index = choices.indexOf(current);
+        return index < 0 ? choices.getFirst() : choices.get(Math.floorMod(index + (previous ? -1 : 1), choices.size()));
+    }
+
+    static Snapshot get(SchematicPlacement placement) {
         Minecraft minecraft = Minecraft.getInstance();
-        SchematicPlacement placement = PlacementManager.get().selected();
-        UUID id = placement == null ? null : placement.id();
         long now = TickQueue.now();
-        if (!stale && id != null && id.equals(computedFor) && now >= computedAt && now - computedAt < TTL_TICKS) {
+        if (!stale && placement != null && placement == current.placement() && now >= computedAt && now - computedAt < TTL_TICKS) {
             return current;
         }
         stale = false;
         computedAt = now;
-        computedFor = id;
         current = compute(minecraft, placement);
         return current;
     }

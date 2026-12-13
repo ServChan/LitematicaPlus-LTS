@@ -8,6 +8,8 @@ import java.io.UncheckedIOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
@@ -98,6 +100,32 @@ class PlacementLayoutTest {
         assertEquals(Blocks.STONE.defaultBlockState(), volume.stateAt(5, 64, 0));
         assertEquals(Blocks.STONE.defaultBlockState(), volume.stateAt(5, 68, 0));
         assertTrue(volume.stateAt(3, 64, 0).isAir());
+    }
+
+    @Test
+    void rotatingAndMirroringEditedGridCopiesKeepsEditsOnTheirOwnCopy() {
+        Schematic schematic = house();
+        BlockPos origin = new BlockPos(-12, -60, -20);
+        SchematicPlacement placement = new SchematicPlacement(UUID.randomUUID(), "House", "house.litematic", origin);
+        placement.markReady(schematic);
+        placement.setGrid(new PlacementGrid(0, 1, 0, 0, 0, 0, 5, 0, 0));
+        placement.editedCells().put(BlockPos.asLong(5, 0, 0), stairs(Direction.NORTH));
+        placement.removedCells().add(BlockPos.asLong(7, 0, 0));
+        PlacementLayout previous = placement.layout();
+        placement.setRotation(Rotation.CLOCKWISE_90);
+        placement.setMirror(Mirror.FRONT_BACK);
+        PlacementEdits.transform(placement, previous);
+
+        BlockPos copy = origin.offset(5, 0, 0);
+        Map<Long, BlockState> edited = new LinkedHashMap<>();
+        placement.editedCells().forEach((key, state) -> edited.put(origin.offset(BlockPos.of(key)).asLong(), state));
+        BlockPos removed = origin.offset(BlockPos.of(placement.removedCells().getFirst()));
+        PlacementVolume volume = PlacementVolume.build(schematic, placement.layout(), Set.of(), Map.of(),
+                it.unimi.dsi.fastutil.longs.LongSet.of(removed.asLong()), edited);
+        assertEquals(stairs(Direction.EAST), volume.stateAt(copy.getX(), copy.getY(), copy.getZ()));
+        assertEquals(Blocks.STONE.defaultBlockState(), volume.stateAt(origin.getX(), origin.getY(), origin.getZ()));
+        assertTrue(volume.stateAt(copy.getX(), copy.getY(), copy.getZ() - 2).isAir());
+        assertTrue(volume.stateAt(origin.getX(), origin.getY(), origin.getZ() + 5).isAir());
     }
 
     @Test

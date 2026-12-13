@@ -41,7 +41,7 @@ import org.lts.litematicaplus.world.PlacementVolume;
 import org.lts.litematicaplus.zones.ZoneManager;
 
 public final class InfoHud {
-    public static final int WIDTH = 176;
+    public static final int WIDTH = 212;
     private static final int MARGIN = 6;
     private static final int PADDING = 6;
     private static final int LINE = 10;
@@ -49,6 +49,7 @@ public final class InfoHud {
     private static final Reference2ObjectOpenHashMap<Item, ItemStack> STACKS = new Reference2ObjectOpenHashMap<>();
     private static final TextMemo TITLE = new TextMemo();
     private static final TextMemo MODE = new TextMemo();
+    private static final TextMemo TOOL_HINT = new TextMemo();
     private static final TextMemo LAYER = new TextMemo();
     private static final TextMemo SELECTION = new TextMemo();
     private static final TextMemo PASTE = new TextMemo();
@@ -103,8 +104,7 @@ public final class InfoHud {
         if (++ticks % 2 == 0) {
             target = null;
             if (config.hudEnabled && config.renderEnabled && minecraft.gui.screen() == null) {
-                GhostRaycast.Hit hit = GhostRaycast.trace(minecraft,
-                        candidate -> EasyPlace.isPlaceable(minecraft, candidate));
+                GhostRaycast.Hit hit = EasyPlace.findTarget(minecraft);
                 if (hit != null) {
                     target = Component.translatable("litematicaplus.hud.target", hit.state().getBlock().getName());
                 }
@@ -156,8 +156,15 @@ public final class InfoHud {
         materials = top;
     }
 
+    private static String clip(Font font, String value, int maxWidth) {
+        if (maxWidth <= 0) {
+            return "";
+        }
+        return font.width(value) > maxWidth ? font.plainSubstrByWidth(value, Math.max(0, maxWidth - 6)) + ".." : value;
+    }
+
     private static String text(TextMemo memo, Font font, Object ref, long a, long b, long c, Supplier<Component> make) {
-        return memo.stale(ref, a, b, c) ? memo.set(font.plainSubstrByWidth(make.get().getString(), TEXT_WIDTH)) : memo.text();
+        return memo.stale(ref, a, b, c) ? memo.set(clip(font, make.get().getString(), TEXT_WIDTH)) : memo.text();
     }
 
     private static Component fillText(ToolMode mode) {
@@ -210,7 +217,10 @@ public final class InfoHud {
         List<MaterialRow> rows = materials;
         int lines = 1;
         if (placement != null) {
-            lines += 3;
+            lines += 2;
+        }
+        if (tool) {
+            lines++;
         }
         if (!layer.unrestricted()) {
             lines++;
@@ -255,21 +265,36 @@ public final class InfoHud {
         graphics.outline(x, y, WIDTH, height, Theme.BORDER);
         int textX = x + PADDING + 2;
         int cursor = y + PADDING;
-        graphics.text(font, text(TITLE, font, "litematicaplus.hud.title"), textX + 6, cursor, Theme.TEXT_DIM, false);
+        int modeWidth = 0;
         if (tool) {
             ToolMode current = ToolController.get().mode();
             String mode = MODE.stale(current) ? MODE.set(Component.translatable(current.translationKey()).getString())
                     : MODE.text();
-            int modeWidth = font.width(mode) + 8;
+            modeWidth = font.width(mode) + 8;
             int modeX = x + WIDTH - PADDING - modeWidth;
-            graphics.fill(modeX, cursor - 2, modeX + modeWidth, cursor + 9, Theme.CHIP);
+            graphics.fill(modeX, cursor - 2, modeX + modeWidth, cursor + 9, Theme.MENU_ACCENT_FILL);
+            graphics.outline(modeX, cursor - 2, modeWidth, 11, Theme.alpha(Theme.MENU_ACCENT, 0x99));
             graphics.text(font, mode, modeX + 4, cursor, Theme.TEXT_BRIGHT, false);
+        }
+        int titleRoom = TEXT_WIDTH - (modeWidth > 0 ? modeWidth + 6 : 0);
+        if (placement != null) {
+            String placementName = placement.name();
+            String name = NAME.stale(placementName, titleRoom, 0L, 0L) ? NAME.set(clip(font, placementName, titleRoom)) : NAME.text();
+            graphics.text(font, name, textX, cursor, Theme.TEXT_BRIGHT, false);
+        } else {
+            graphics.text(font, clip(font, text(TITLE, font, "litematicaplus.hud.title"), titleRoom), textX, cursor,
+                    Theme.MENU_ACCENT, false);
         }
         cursor += LINE + 1;
         Blueprint.dashed(graphics, textX, cursor - 2, WIDTH - PADDING * 2 - 2, Theme.DIVIDER);
         cursor += 1;
         if (placement != null) {
             cursor = renderPlacement(graphics, font, placement, runtime, textX, cursor);
+        }
+        if (tool) {
+            String hintKey = "litematicaplus.hud.tool_hint." + toolMode.name().toLowerCase(Locale.ROOT);
+            graphics.text(font, text(TOOL_HINT, font, hintKey), textX, cursor, Theme.ACCENT_HOVER, false);
+            cursor += LINE;
         }
         if (!layer.unrestricted()) {
             graphics.text(font, text(LAYER, font, layer, 0L, 0L, 0L, () -> layerText(layer)), textX, cursor,
@@ -384,10 +409,6 @@ public final class InfoHud {
 
     private static int renderPlacement(GuiGraphicsExtractor graphics, Font font, SchematicPlacement placement,
             PlacementRuntime runtime, int textX, int cursor) {
-        String placementName = placement.name();
-        String name = NAME.stale(placementName) ? NAME.set(font.plainSubstrByWidth(placementName, TEXT_WIDTH)) : NAME.text();
-        graphics.text(font, name, textX, cursor, Theme.TEXT_BRIGHT, false);
-        cursor += LINE;
         PlacementVolume volume = runtime == null ? null : runtime.volume();
         if (placement.loadState() == SchematicPlacement.LoadState.FAILED) {
             graphics.text(font, text(STATE, font, "litematicaplus.hud.failed"), textX, cursor, Theme.DANGER, false);

@@ -32,6 +32,7 @@ final class MaterialPanel {
     private static final int FOOTER = 13;
     private static final int NUMBER_COLUMN = 38;
     private static final int TOGGLE = 16;
+    private static final int SWITCH_WIDTH = 20;
 
     private static final int CHECK = 11;
 
@@ -40,6 +41,8 @@ final class MaterialPanel {
     }
 
     interface Actions {
+        void changeTarget(boolean previous);
+
         void takeAll();
 
         void deposit();
@@ -49,6 +52,10 @@ final class MaterialPanel {
         void mark(Item item, boolean marked);
 
         void toggleShowMarked();
+
+        void openHub();
+
+        void submitToHub(Item item, long amount);
     }
 
     private final Font font;
@@ -68,8 +75,15 @@ final class MaterialPanel {
     private boolean showMarked;
     private boolean visible;
     private boolean collapsed = LitematicaPlusConfig.current().materialPanelCollapsed;
+    private boolean canSwitch;
+    private FlatButton targetButton;
     private FlatButton takeButton;
     private FlatButton depositButton;
+    private FlatButton hubButton;
+    private FlatButton submitButton;
+    private boolean hubMode;
+    private Item hubSelection;
+    private boolean busy;
 
     MaterialPanel(Font font, Actions actions) {
         this.font = font;
@@ -84,14 +98,28 @@ final class MaterialPanel {
         return this.visible && !this.collapsed;
     }
 
+    boolean hubMode() {
+        return this.hubMode;
+    }
+
+    void hubMode(boolean enabled) {
+        this.hubMode = enabled;
+        this.hubSelection = null;
+        this.scroll = 0;
+        this.hovered = null;
+        this.hubButton.setY(this.y + TITLE + 2 + (enabled ? 0 : localButtonsHeight() + 2));
+        this.hubButton.setMessage(ContainerHub.label(enabled ? "back" : "open"));
+        this.hubButton.withHint(enabled ? null : ContainerHub.label("open_tip"));
+        this.targetButton.withHint(enabled ? ContainerHub.label("switch")
+                : Component.translatable("litematicaplus.materials.switch_scheme.tip"));
+        updateButtons();
+    }
+
     private void setCollapsed(boolean value) {
         this.collapsed = value;
         this.scroll = 0;
         this.hovered = null;
-        if (this.takeButton != null) {
-            this.takeButton.visible = !value;
-            this.depositButton.visible = !value;
-        }
+        updateButtons();
         LitematicaPlusConfig config = LitematicaPlusConfig.currentCopy();
         config.materialPanelCollapsed = value;
         LitematicaPlusConfig.save(config);
@@ -148,6 +176,11 @@ final class MaterialPanel {
         boolean stacked = this.width < COMPACT_WIDTH;
         int buttonWidth = stacked ? this.width - 8 : (this.width - 12) / 2;
         int buttonY = this.y + TITLE + 2;
+        this.targetButton = new FlatButton(this.x + this.width - TOGGLE - SWITCH_WIDTH, this.y + 1,
+                SWITCH_WIDTH, TITLE - 2, Component.literal("‹›"), FlatButton.Style.SECONDARY,
+                pressed -> this.actions.changeTarget(pressed.shiftHeld()))
+                .withHint(Component.translatable("litematicaplus.materials.switch_scheme.tip"));
+        this.targetButton.visible = false;
         this.takeButton = FlatButton.primary(this.x + 4, buttonY, buttonWidth,
                 Component.translatable("litematicaplus.panel.take_all"), pressed -> this.actions.takeAll());
         this.depositButton = FlatButton.secondary(stacked ? this.x + 4 : this.x + 8 + buttonWidth,
@@ -157,6 +190,21 @@ final class MaterialPanel {
         this.depositButton.visible = !this.collapsed;
         Screens.getWidgets(screen).add(this.takeButton);
         Screens.getWidgets(screen).add(this.depositButton);
+        Screens.getWidgets(screen).add(this.targetButton);
+        if (ContainerHub.installed()) {
+            this.hubButton = FlatButton.secondary(this.x + 4, buttonY + localButtonsHeight() + 2, this.width - 8,
+                    ContainerHub.label("open"), pressed -> this.actions.openHub()).withHint(ContainerHub.label("open_tip"));
+            this.submitButton = FlatButton.primary(this.x + 4, buttonY + Theme.CONTROL_HEIGHT + 2, this.width - 8,
+                    ContainerHub.label("submit", 0), pressed -> {
+                        Row selected = hubRow();
+                        if (selected != null) {
+                            this.actions.submitToHub(selected.item(), selected.shortfall());
+                        }
+                    });
+            Screens.getWidgets(screen).add(this.hubButton);
+            Screens.getWidgets(screen).add(this.submitButton);
+            updateButtons();
+        }
         return true;
     }
 
@@ -166,16 +214,57 @@ final class MaterialPanel {
     }
 
     void update(Component title, List<Row> rows, Component empty, boolean canTake, boolean canDeposit, boolean busy,
-            int markedCount, boolean showMarked) {
+            int markedCount, boolean showMarked, boolean canSwitch) {
         this.markedCount = markedCount;
         this.showMarked = showMarked;
-        this.title = title;
+        if (!this.title.equals(title)) {
+            this.scroll = 0;
+            this.hovered = null;
+            this.title = title;
+        }
+        this.canSwitch = canSwitch;
+        this.busy = busy;
         this.rows = rows;
+        if (this.hubMode && hubRow() == null) {
+            this.hubSelection = null;
+        }
         this.empty = empty;
         this.scroll = Math.max(0, Math.min(this.scroll, Math.max(0, rows.size() - visibleRows())));
         if (this.takeButton != null) {
+            this.targetButton.active = !busy;
             this.takeButton.active = canTake && !busy;
             this.depositButton.active = canDeposit && !busy;
+        }
+        updateButtons();
+    }
+
+    private Row hubRow() {
+        return this.hubSelection == null ? null : this.rows.stream()
+                .filter(row -> row.item() == this.hubSelection).findFirst().orElse(null);
+    }
+
+    Row hubRow(Item item) {
+        Row row = hubRow();
+        return row != null && row.item() == item ? row : null;
+    }
+
+    private void updateButtons() {
+        if (this.takeButton == null) {
+            return;
+        }
+        this.takeButton.visible = !this.collapsed && !this.hubMode;
+        this.depositButton.visible = this.takeButton.visible;
+        this.targetButton.visible = !this.collapsed && this.canSwitch;
+        if (this.hubButton != null) {
+            this.hubButton.visible = !this.collapsed;
+            this.hubButton.active = !this.busy;
+            this.submitButton.visible = !this.collapsed && this.hubMode;
+            Row row = hubRow();
+            this.submitButton.active = this.hubMode && row != null && !this.busy;
+            Component message = row == null ? ContainerHub.label("pick") : ContainerHub.label("submit", row.shortfall());
+            if (!message.equals(this.submitButton.getMessage())) {
+                this.submitButton.setMessage(message);
+            }
         }
     }
 
@@ -186,10 +275,17 @@ final class MaterialPanel {
 
     boolean overButton(double mouseX, double mouseY) {
         return this.takeButton != null && !this.collapsed && (this.takeButton.isMouseOver(mouseX, mouseY)
-                || this.depositButton.isMouseOver(mouseX, mouseY));
+                || this.depositButton.isMouseOver(mouseX, mouseY) || this.targetButton.isMouseOver(mouseX, mouseY)
+                || this.hubButton != null && (this.hubButton.isMouseOver(mouseX, mouseY)
+                        || this.submitButton.isMouseOver(mouseX, mouseY)));
     }
 
     private int buttonsHeight() {
+        return this.hubMode ? Theme.CONTROL_HEIGHT * 2 + 2
+                : localButtonsHeight() + (this.hubButton == null ? 0 : Theme.CONTROL_HEIGHT + 2);
+    }
+
+    private int localButtonsHeight() {
         return this.width < COMPACT_WIDTH ? Theme.CONTROL_HEIGHT * 2 + 2 : Theme.CONTROL_HEIGHT;
     }
 
@@ -226,6 +322,13 @@ final class MaterialPanel {
             return true;
         }
         Row row = rowAt(event.x(), event.y());
+        if (this.hubMode) {
+            if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && row != null && !this.busy) {
+                this.hubSelection = row.item();
+                updateButtons();
+            }
+            return true;
+        }
         if (row == null) {
             if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && overMarkedLink(event.x(), event.y())) {
                 this.actions.toggleShowMarked();
@@ -295,8 +398,9 @@ final class MaterialPanel {
             graphics.fill(this.x + 1, this.y + TITLE - 1, right - 1, this.y + TITLE, Theme.DIVIDER);
         }
         graphics.outline(this.x, this.y, this.width, shownHeight(), Theme.BORDER);
-        graphics.text(this.font, this.font.plainSubstrByWidth(this.title.getString(), this.width - 16 - TOGGLE),
-                this.x + 11, this.y + 4, Theme.TEXT_BRIGHT, false);
+        boolean selectorShown = this.canSwitch && !this.collapsed;
+        int titleWidth = this.width - 12 - TOGGLE - (selectorShown ? SWITCH_WIDTH : 0);
+        Ui.clipped(graphics, this.font, this.title.getString(), this.x + 6, this.y + 4, titleWidth, Theme.TEXT_BRIGHT);
         boolean toggleHovered = overToggle(mouseX, mouseY) || this.collapsed && contains(mouseX, mouseY);
         drawToggle(graphics, toggleHovered);
         if (this.collapsed) {
@@ -311,6 +415,13 @@ final class MaterialPanel {
             graphics.setTooltipForNextFrame(this.font.split(
                     Component.translatable("litematicaplus.panel.collapse.tip"), 200), mouseX, mouseY);
         }
+        if (selectorShown && this.targetButton != null) {
+            this.targetButton.extractRenderState(graphics, mouseX, mouseY, delta);
+        }
+        if (mouseX >= this.x + 2 && mouseX < this.x + 8 + titleWidth && mouseY >= this.y && mouseY < this.y + TITLE
+                && this.font.width(this.title) > titleWidth) {
+            graphics.setTooltipForNextFrame(this.font.split(this.title, 200), mouseX, mouseY);
+        }
         int columnsY = this.y + TITLE + buttonsHeight() + 5;
         graphics.text(this.font, Component.translatable("litematicaplus.panel.column.item"), this.x + 5, columnsY,
                 Theme.TEXT_DIM, false);
@@ -319,7 +430,8 @@ final class MaterialPanel {
             drawRight(graphics, Component.translatable("litematicaplus.panel.column.here").getString(),
                     right - 6 - NUMBER_COLUMN, columnsY, Theme.TEXT_DIM);
         }
-        drawRight(graphics, Component.translatable("litematicaplus.panel.column.need").getString(), right - 6, columnsY,
+        drawRight(graphics, (this.hubMode ? ContainerHub.label("credit_column")
+                : Component.translatable("litematicaplus.panel.column.need")).getString(), right - 6, columnsY,
                 Theme.TEXT_DIM);
         graphics.fill(this.x + 4, listTop() - 2, this.x + this.width - 4, listTop() - 1, Theme.DIVIDER);
         Row hover = rowAt(mouseX, mouseY);
@@ -331,7 +443,7 @@ final class MaterialPanel {
         for (int i = 0; i < shown; i++) {
             Row row = this.rows.get(this.scroll + i);
             int rowY = listTop() + i * ROW;
-            if (row == hover) {
+            if (row == hover || this.hubMode && row.item() == this.hubSelection) {
                 graphics.fill(this.x + 2, rowY, right - 2, rowY + ROW, Theme.SURFACE_HOVER);
                 graphics.fill(this.x + 2, rowY, this.x + 4, rowY + ROW, Theme.ACCENT_DARK);
             }
@@ -341,7 +453,7 @@ final class MaterialPanel {
                     : compact && row.boxed() > 0L ? Theme.WARNING : row.shortfall() > 0L ? Theme.TEXT : Theme.TEXT_DIM;
             graphics.text(this.font, this.font.plainSubstrByWidth(row.name(), Math.max(10, nameRight - this.x - 24)),
                     this.x + 23, rowY + 5, nameColor, false);
-            boolean checkShown = row.marked() || row == hover;
+            boolean checkShown = !this.hubMode && (row.marked() || row == hover);
             if (checkShown) {
                 Ui.checkbox(graphics, right - 6 - CHECK, rowY + 3, row.marked(), row == hover && overCheck(mouseX));
             }
@@ -379,6 +491,10 @@ final class MaterialPanel {
             this.takeButton.extractRenderState(graphics, mouseX, mouseY, delta);
             this.depositButton.extractRenderState(graphics, mouseX, mouseY, delta);
         }
+        if (this.hubButton != null) {
+            this.hubButton.extractRenderState(graphics, mouseX, mouseY, delta);
+            this.submitButton.extractRenderState(graphics, mouseX, mouseY, delta);
+        }
         graphics.fill(this.x + 4, listBottom(), this.x + this.width - 4, listBottom() + 1, Theme.DIVIDER);
         int statusWidth = this.width - 10;
         if (this.markedCount > 0) {
@@ -403,7 +519,10 @@ final class MaterialPanel {
         }
         graphics.text(this.font, this.font.plainSubstrByWidth(this.status.getString(), Math.max(10, statusWidth)),
                 this.x + 5, listBottom() + 3, this.statusColor, false);
-        if (hover != null) {
+        if (hover != null && this.hubMode) {
+            graphics.setTooltipForNextFrame(this.font.split(ContainerHub.label("item_tip", hover.name(), hover.shortfall()),
+                    200), mouseX, mouseY);
+        } else if (hover != null) {
             graphics.setComponentTooltipForNextFrame(this.font, tooltip(hover), mouseX, mouseY);
         } else if (this.takeButton != null && this.takeButton.isMouseOver(mouseX, mouseY)) {
             graphics.setTooltipForNextFrame(this.font.split(Component.translatable("litematicaplus.panel.take_all.tip"), 200),

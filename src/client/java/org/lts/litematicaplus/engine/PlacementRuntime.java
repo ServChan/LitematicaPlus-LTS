@@ -58,6 +58,12 @@ public final class PlacementRuntime {
         return this.volume;
     }
 
+    public boolean hasCurrentVolume() {
+        return this.volume != null && !this.building
+                && this.placement.loadState() == SchematicPlacement.LoadState.READY
+                && this.volume.layout().equals(this.placement.layout());
+    }
+
     boolean hidden(int paletteIndex) {
         return this.anyHidden && paletteIndex >= 0 && paletteIndex < this.hiddenByPalette.length
                 && this.hiddenByPalette[paletteIndex];

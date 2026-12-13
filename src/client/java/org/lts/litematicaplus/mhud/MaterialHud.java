@@ -103,8 +103,13 @@ public final class MaterialHud {
 
     private static void registerSettings() {
         SettingsExtensions.register(new SettingsExtensions.Page("material_hud", () -> List.of(
+                new SettingsExtensions.Header("mh_panel"),
                 toggle("mh_enabled", () -> MaterialHudConfig.current().enabled, (c, v) -> c.enabled = v),
                 toggle("mh_panel_visible", () -> MaterialHudConfig.current().panelVisible, (c, v) -> c.panelVisible = v),
+                new SettingsExtensions.Action("mh_position", () -> {
+                    Minecraft mc = Minecraft.getInstance();
+                    openPosition(mc, mc.gui.screen());
+                }),
                 toggle("mh_only_missing", () -> MaterialHudConfig.current().onlyMissing, (c, v) -> c.onlyMissing = v),
                 toggle("mh_sort_by_name", () -> MaterialHudConfig.current().sortByName, (c, v) -> c.sortByName = v),
                 toggle("mh_show_progress", () -> MaterialHudConfig.current().showProgress, (c, v) -> c.showProgress = v),
@@ -118,6 +123,7 @@ public final class MaterialHud {
                         50, 300, 25),
                 toggle("mh_pin_across_dimensions", () -> MaterialHudConfig.current().pinAcrossDimensions,
                         (c, v) -> c.pinAcrossDimensions = v),
+                new SettingsExtensions.Header("mh_containers"),
                 toggle("mh_beside_container", () -> MaterialHudConfig.current().besideContainer,
                         (c, v) -> c.besideContainer = v),
                 toggle("mh_dock_right", () -> MaterialHudConfig.current().dockRight, (c, v) -> c.dockRight = v),
@@ -126,6 +132,7 @@ public final class MaterialHud {
                 toggle("mh_transfer_auto", () -> MaterialHudConfig.current().transferAuto, (c, v) -> c.transferAuto = v),
                 toggle("mh_highlight_in_container", () -> MaterialHudConfig.current().highlightInContainer,
                         (c, v) -> c.highlightInContainer = v),
+                new SettingsExtensions.Header("mh_search"),
                 number("mh_search_radius", () -> MaterialHudConfig.current().searchRadius, (c, v) -> c.searchRadius = v,
                         16, 256, 16),
                 toggle("mh_search_item_frames", () -> MaterialHudConfig.current().searchItemFrames,

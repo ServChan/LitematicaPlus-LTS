@@ -262,6 +262,7 @@ public final class RawMaterialsScreen extends Screen {
                 .onPress(this::pressStep)
                 .describe(step -> RawMaterials.name(step.item()) + " " + toMake(step)));
         replan();
+        Ui.decorate(children());
     }
 
     private int weight(FlatButton button) {
@@ -874,5 +875,10 @@ public final class RawMaterialsScreen extends Screen {
     @Override
     public void onClose() {
         this.minecraft.gui.setScreen(this.parent);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
     }
 }

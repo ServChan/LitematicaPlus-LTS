@@ -236,15 +236,11 @@ public final class PlacementManager {
             List<SharedPlacement.RegionShift> shifts) {
         boolean geometry = placement.x() != x || placement.y() != y || placement.z() != z
                 || placement.rotation() != rotation || placement.mirror() != mirror;
-        int quarterTurns = (rotation.ordinal() - placement.rotation().ordinal() + 4) % 4;
-        boolean mirrored = placement.mirror() != mirror;
+        PlacementLayout previous = placement.layout();
         placement.setOrigin(x, y, z);
         placement.setRotation(rotation);
         placement.setMirror(mirror);
-        turnCells(placement, quarterTurns);
-        if (mirrored) {
-            resetCells(placement);
-        }
+        PlacementEdits.transform(placement, previous);
         placement.setLocked(true);
         placement.setPendingShifts(List.copyOf(shifts));
         geometry |= resolveShifts(placement);
@@ -291,38 +287,10 @@ public final class PlacementManager {
         if (placement.locked() || placement.rotation() == rotation) {
             return;
         }
-        int quarterTurns = (rotation.ordinal() - placement.rotation().ordinal() + 4) % 4;
+        PlacementLayout previous = placement.layout();
         placement.setRotation(rotation);
-        turnCells(placement, quarterTurns);
+        PlacementEdits.transform(placement, previous);
         geometryChanged(placement);
-    }
-
-    private static long turned(long cell, int quarterTurns) {
-        BlockPos offset = BlockPos.of(cell);
-        for (int i = 0; i < quarterTurns; i++) {
-            offset = offset.rotate(Rotation.CLOCKWISE_90);
-        }
-        return offset.asLong();
-    }
-
-    private static void turnCells(SchematicPlacement placement, int quarterTurns) {
-        if (quarterTurns == 0) {
-            return;
-        }
-        Rotation turn = Rotation.values()[quarterTurns];
-        Map<Long, BlockState> edits = new LinkedHashMap<>();
-        placement.editedCells().forEach((cell, state) -> edits.put(turned(cell, quarterTurns), state.rotate(turn)));
-        placement.editedCells().clear();
-        placement.editedCells().putAll(edits);
-        placement.removedCells().replaceAll(cell -> turned(cell, quarterTurns));
-    }
-
-    private static void resetCells(SchematicPlacement placement) {
-        if (!placement.removedCells().isEmpty() || !placement.editedCells().isEmpty()) {
-            placement.removedCells().clear();
-            placement.editedCells().clear();
-            Notify.actionBar("litematicaplus.message.edit_reset");
-        }
     }
 
     public boolean removeCell(SchematicPlacement placement, BlockPos world) {
@@ -393,8 +361,9 @@ public final class PlacementManager {
         if (placement.locked() || placement.mirror() == mirror) {
             return;
         }
+        PlacementLayout previous = placement.layout();
         placement.setMirror(mirror);
-        resetCells(placement);
+        PlacementEdits.transform(placement, previous);
         geometryChanged(placement);
     }
 

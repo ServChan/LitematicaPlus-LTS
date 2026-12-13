@@ -58,12 +58,14 @@ public final class ContainerMemory {
     private static Object owner;
     private static String dimension;
     private static BlockPos usedPos;
+    private static ClientLevel usedLevel;
     private static int usedTick;
     private static int ticks;
     private static Item focus;
     private static int focusUntil;
     private static Set<Item> needed = Set.of();
     private static AbstractContainerMenu lastMenu;
+    private static ClientLevel lastLevel;
     private static Target lastTarget;
     private static List<Box> boxes = List.of();
 
@@ -81,12 +83,10 @@ public final class ContainerMemory {
             if (menu instanceof AbstractMountInventoryMenu) {
                 return;
             }
-            Target target = menu == lastMenu ? lastTarget : target(client, menu);
+            Target target = identify(client, menu);
             if (target == null) {
                 return;
             }
-            lastMenu = menu;
-            lastTarget = target;
             int[] countdown = {0};
             ScreenEvents.afterTick(screen).register(current -> {
                 if (++countdown[0] % CAPTURE_TICKS == 0) {
@@ -104,13 +104,35 @@ public final class ContainerMemory {
         HitResult hit = minecraft.hitResult;
         if (hit instanceof BlockHitResult block && hit.getType() == HitResult.Type.BLOCK) {
             usedPos = block.getBlockPos().immutable();
+            usedLevel = minecraft.level;
             usedTick = ticks;
         }
     }
 
+    static ContainerHub.Storage storage(Minecraft minecraft, AbstractContainerScreen<?> screen) {
+        if (minecraft.level == null || EnderChestMemory.isEnderChest(screen)
+                || screen.getMenu() instanceof AbstractMountInventoryMenu) {
+            return null;
+        }
+        Target target = identify(minecraft, screen.getMenu());
+        return target == null ? null : new ContainerHub.Storage(
+                minecraft.getSingleplayerServer() == null ? Session.address(minecraft) : Session.world(minecraft),
+                Session.dimension(minecraft), target.pos(), target.pair());
+    }
+
+    private static Target identify(Minecraft minecraft, AbstractContainerMenu menu) {
+        if (menu != lastMenu || minecraft.level != lastLevel) {
+            lastMenu = menu;
+            lastLevel = minecraft.level;
+            lastTarget = target(minecraft, menu);
+        }
+        return lastTarget;
+    }
+
     private static Target target(Minecraft minecraft, AbstractContainerMenu menu) {
         ClientLevel level = minecraft.level;
-        if (level == null || minecraft.player == null || usedPos == null || ticks - usedTick > OPEN_WINDOW_TICKS) {
+        if (level == null || level != usedLevel || minecraft.player == null || usedPos == null
+                || ticks - usedTick > OPEN_WINDOW_TICKS) {
             return null;
         }
         BlockPos pos = usedPos;

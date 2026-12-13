@@ -112,9 +112,11 @@ Output: `build/libs/litematica-plus-lts-1.0.5.jar` and `build/libs/litematica-pl
 
 Open it with **H** or from Mod Menu. It remembers the last tab and does not pause singleplayer.
 
+The sidebar groups sections by task. **More** opens zones, server schematics and add-ons.
+
 | Tab | Purpose |
 |---|---|
-| Quick Access | Summary of the selected placement: progress, errors, quick switches, current layer |
+| Quick Access | Selected placement progress and 3D preview, shortcuts to layers, materials and verifier, switches for schematic rendering and Easy Place |
 | Schematics | File library: search, sorting, 3D preview, placing, export, delete |
 | Placements | Schematics in the world: coordinates, rotation, mirror, lock, sub-regions, copy grid, paste |
 | Zones | Split a placement into parts for team building |
@@ -444,6 +446,14 @@ When a material is gathered but not on you (in a chest at home, with a teammate)
 
 Marks are kept with the placement and go to the export as a "Collected by hand" column.
 
+### Collection plan
+
+Open **Collection plan** on the **Materials** tab for a placement or from a schematic file's material list on the **Schematics** tab. The full material list sets the collection target. Progress is recorded manually and stored locally for each placement or schematic file.
+
+1. Add team members on the **Collectors** tab. **Auto-assign unclaimed items** assigns remaining resources based on quantity and difficulty. You can also assign an individual resource from its row in the resource list.
+2. On the **Resources** tab, select a row and submit the amount in items, stacks, or shulker boxes. Filter the list by collector to see their assignments and progress.
+3. On the **History** tab, you can undo the last delivery. The **XLSX** button saves assignments and progress in `litematica-plus/materials/` for sharing or opening through **Импорт Excel** in Resource Manager 4.8.
+
 ### Raw materials
 
 The **Raw materials** button (on the Materials tab and in the materials of any file on the Schematics tab) breaks materials down by recipe to what you gather: slabs into planks, planks into logs, stairs through the stonecutter when that is cheaper.
@@ -472,6 +482,7 @@ A **material panel** sits beside the container: what is still missing, how much 
 
 - Click a row to take the needed amount of that item; `Shift` + click takes all of it from here; right-click sends the amount to Stack Calculator.
 - **Take needed** (or the "Take materials from the open container" key) takes exactly the shortfall. A stack is split with a few clicks when needed, and a shulker box is taken whole only when loose items are not enough.
+- With multiple placements, click **‹›** by the schematic name to choose which schematic to collect for. The **Materials** tab shares that choice. Shift-click switches to the previous schematic.
 - **Put back extra** returns materials beyond what is needed. The item in your hand and slots locked in IPN are left alone.
 - The check box at the right of a line (or `Ctrl` + click) marks a material as already collected: it leaves the panel, Take needed and the highlight. "Marked: N" at the bottom of the panel shows marked lines again, and the mark can be removed there.
 - The "−/+" button at the end of the title collapses the panel to one line; slot highlights stay, and transfer results show above the hotbar.
@@ -550,7 +561,7 @@ Details:
 
 - The file is saved as `.litematic` in the root of the schematics folder. The author comes from the **Author** setting, or your player name when it is empty.
 - The limit is 268,435,456 cells in total (the `.litematic` format limit); air and overlapping boxes count. The mod checks memory first and, if it is short, suggests giving Minecraft more memory or splitting the area.
-- The tab warns about unloaded chunks: they would be saved empty. With Voxy and VoxyMap such chunks are taken from Voxy — blocks only, without chest contents, sign text or entities. After saving, the mod says how many chunks were missing or taken from Voxy.
+- The tab warns about unloaded chunks. With Voxy and VoxyMap installed, available sections come from the Voxy cache. The cache supplies blocks, while chest contents, sign text and entities come from the loaded world. Pasting skips missing sections. You can save an incomplete schematic under a new name.
 - In singleplayer the full block entity data and entities are saved. On a server, what the client knows; armor stands, item frames and other entities are included there too.
 - On a server sections are copied in 5 ms portions, so a large area saves without freezing the game.
 - With Axiom: **Take Axiom selection** adds a box from the Axiom selection, **Select in Axiom** hands the boxes to Axiom, **Save Axiom clipboard** saves what you copied in Axiom to `.litematic` with container contents and entities.
@@ -564,7 +575,7 @@ Two tool modes change the schematic of a placement without touching the file or 
 - **Erase block**: left click removes a cell from the schematic, right click brings back the last one, Shift + right click brings back all of them.
 - **Edit schematic**: first pick a block with Alt + middle click. Left click writes it into the cell you aim at, Shift + left click accepts the block standing in the world. Right click undoes the last edit, Shift + right click undoes all of them.
 
-Edits are kept in the session with the placement. Rotating the placement turns them, mirroring clears them. To get a file with your edits, save the placement as a new schematic.
+Edits are kept in the session with the placement. They move with the schematic blocks when you rotate or mirror it. To get a file with your edits, save the placement as a new schematic.
 
 ## Paste, fill, replace and delete
 
@@ -654,6 +665,8 @@ Checked by the automated in-game test: without render mods, and with Sodium 0.9.
 ## Settings reference
 
 **H → Settings.** Categories are on the left, with sections inside. Above the categories is **Search settings** (`Ctrl+F` jumps to it, `Esc` clears): it searches names, tooltips and keys. Changes are applied with **Save** and saved when you leave the tab; **Revert** undoes unsaved changes (key bindings are not undone).
+
+Select **All categories** to reveal more sections. Search covers every category by default.
 
 In the tables: name in the menu / key in `config/litematicaplus.json` / default.
 

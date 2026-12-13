@@ -69,8 +69,10 @@ public final class HudLayoutScreen extends Screen {
         corner(left, y, half, "bottom_left", 0.0F, 1.0F);
         corner(left + half + Theme.GAP, y, TOOLBAR_WIDTH - half - Theme.GAP, "bottom_right", 1.0F, 1.0F);
         y += Theme.CONTROL_HEIGHT + 4;
-        addRenderableWidget(FlatButton.primary(left, y, TOOLBAR_WIDTH, Component.translatable("litematicaplus.button.done"),
+        addRenderableWidget(FlatButton.secondary(left, y, half, Component.translatable("gui.cancel"),
                 button -> onClose()));
+        addRenderableWidget(FlatButton.primary(left + half + Theme.GAP, y, TOOLBAR_WIDTH - half - Theme.GAP,
+                Component.translatable("litematicaplus.button.done"), button -> applyAndClose()));
         Ui.decorate(children());
     }
 
@@ -207,9 +209,13 @@ public final class HudLayoutScreen extends Screen {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
     }
 
+    private void applyAndClose() {
+        this.apply.accept(this.fractionX, this.fractionY);
+        this.minecraft.gui.setScreen(this.parent);
+    }
+
     @Override
     public void onClose() {
-        this.apply.accept(this.fractionX, this.fractionY);
         this.minecraft.gui.setScreen(this.parent);
     }
 

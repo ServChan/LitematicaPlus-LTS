@@ -160,10 +160,7 @@ public final class PasteController {
     }
 
     public static boolean upToDate(PlacementRuntime runtime) {
-        PlacementVolume volume = runtime == null ? null : runtime.volume();
-        return volume != null && !runtime.building()
-                && runtime.placement().loadState() == org.lts.litematicaplus.placement.SchematicPlacement.LoadState.READY
-                && volume.layout().equals(runtime.placement().layout());
+        return runtime != null && runtime.hasCurrentVolume();
     }
 
     public static void startDelete(Minecraft minecraft, List<AreaBox> boxes) {
@@ -319,6 +316,7 @@ public final class PasteController {
         BlockState[] palette = volume.palette();
         int budget = current.direct ? DIRECT_BLOCKS_PER_TICK
                 : commandBudget(current, LitematicaPlusConfig.current().pasteCommandsPerTick, 0);
+        boolean canFill = !current.direct && minecraft.player.connection.getCommands().getRoot().getChild("fill") != null;
         List<Operation> operations = current.direct ? new ArrayList<>() : null;
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         int scanned = 0;
@@ -380,7 +378,7 @@ public final class PasteController {
                     continue;
                 }
                 int run = 1;
-                while ((index + run & 15) != 0 && run < 16 - (index & 15)) {
+                while (canFill && (index + run & 15) != 0 && run < 16 - (index & 15)) {
                     short next = raw[index + run];
                     if (next != value || !current.layer.contains(x + run, y, z)) {
                         break;
@@ -586,16 +584,26 @@ public final class PasteController {
                             failed.incrementAndGet();
                             continue;
                         }
-                        if (current != operation.state()) {
-                            level.setBlock(operation.pos(), operation.state(), PLACE_FLAGS);
+                        BlockState target = operation.state();
+                        if (owner.volume != null && !wanted(current, target, owner.replace)
+                                && !(current == target && operation.data() != null
+                                && owner.replace != LitematicaPlusConfig.PasteReplace.INTO_AIR_ONLY)) {
+                            failed.incrementAndGet();
+                            continue;
+                        }
+                        if (current != target && !level.setBlock(operation.pos(), target, PLACE_FLAGS)) {
+                            failed.incrementAndGet();
+                            continue;
                         }
                         if (operation.data() != null) {
                             BlockEntity blockEntity = level.getBlockEntity(operation.pos());
-                            if (blockEntity != null) {
-                                blockEntity.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING,
-                                        level.registryAccess(), operation.data()));
-                                blockEntity.setChanged();
+                            if (blockEntity == null || level.getBlockState(operation.pos()) != target) {
+                                failed.incrementAndGet();
+                                continue;
                             }
+                            blockEntity.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING,
+                                    level.registryAccess(), operation.data()));
+                            blockEntity.setChanged();
                         }
                     } catch (RuntimeException exception) {
                         failed.incrementAndGet();

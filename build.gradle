@@ -41,6 +41,10 @@ loom {
 }
 
 sourceSets {
+    delta {
+        compileClasspath += sourceSets.client.output + sourceSets.client.compileClasspath
+        runtimeClasspath += sourceSets.client.output + sourceSets.client.runtimeClasspath
+    }
     printer {
         compileClasspath += sourceSets.client.output + sourceSets.client.compileClasspath
         runtimeClasspath += sourceSets.client.output + sourceSets.client.runtimeClasspath
@@ -52,6 +56,7 @@ loom {
         "litematicaplus" {
             sourceSet sourceSets.client
             sourceSet sourceSets.printer
+            sourceSet sourceSets.delta
         }
     }
 }
@@ -97,6 +102,7 @@ dependencies {
 
     gametestImplementation sourceSets.client.output
     gametestImplementation sourceSets.printer.output
+    gametestImplementation sourceSets.delta.output
     gametestImplementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
 
     testImplementation sourceSets.client.output
@@ -274,6 +280,87 @@ tasks.named("assemble") {
     dependsOn printerJar
 }
 
+def deltaModJson = tasks.register("deltaModJson") {
+    def source = file("src/client/resources/fabric.mod.json")
+    def target = layout.buildDirectory.file("generated/delta/fabric.mod.json")
+    inputs.file source
+    inputs.property "version", modVersion
+    outputs.file target
+    doLast {
+        def json = new groovy.json.JsonSlurper().parse(source)
+        json.version = modVersion
+        json.name = json.name + " Delta"
+        json.description = json.description + " Delta clan edition with a shared project hub."
+        json.entrypoints.client = json.entrypoints.client + ["org.lts.litematicaplus.gui.DeltaClient"]
+        def output = target.get().asFile
+        output.parentFile.mkdirs()
+        output.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(json)), "UTF-8")
+    }
+}
+
+def deltaJar = tasks.register("deltaJar", Zip) {
+    group = "build"
+    dependsOn tasks.named("jar"), tasks.named("deltaClasses"), deltaModJson
+    archiveBaseName = project.archives_base_name
+    archiveVersion = project.version
+    archiveClassifier = "delta"
+    archiveExtension = "jar"
+    destinationDirectory = tasks.named("jar", Jar).flatMap { it.destinationDirectory }
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    from(zipTree(tasks.named("jar", Jar).flatMap { it.archiveFile })) {
+        exclude "fabric.mod.json"
+    }
+    from(sourceSets.delta.output)
+    from(deltaModJson)
+}
+
+tasks.named("assemble") {
+    dependsOn deltaJar
+}
+
+def deltaPrinterModJson = tasks.register("deltaPrinterModJson") {
+    def deltaMetadata = deltaModJson.map { it.outputs.files.singleFile }
+    def printerMetadata = printerModJson.map { it.outputs.files.singleFile }
+    def target = layout.buildDirectory.file("generated/delta-printer/fabric.mod.json")
+    inputs.files deltaMetadata, printerMetadata
+    outputs.file target
+    doLast {
+        def slurper = new groovy.json.JsonSlurper()
+        def json = slurper.parse(deltaMetadata.get())
+        def printer = slurper.parse(printerMetadata.get())
+        json.name = json.name + " + Printer"
+        json.description = json.description + " Includes the schematic printer."
+        json.entrypoints.client = (json.entrypoints.client + printer.entrypoints.client).unique()
+        def output = target.get().asFile
+        output.parentFile.mkdirs()
+        output.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(json)), "UTF-8")
+    }
+}
+
+def deltaPrinterJar = tasks.register("deltaPrinterJar", Zip) {
+    group = "build"
+    description = "Builds the Delta edition with the schematic printer."
+    dependsOn deltaJar, tasks.named("printerClasses"), deltaPrinterModJson
+    archiveBaseName = project.archives_base_name
+    archiveVersion = modVersion
+    archiveClassifier = "delta-printer"
+    archiveExtension = "jar"
+    destinationDirectory = tasks.named("jar", Jar).flatMap { it.destinationDirectory }
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    from(zipTree(deltaJar.flatMap { it.archiveFile })) {
+        exclude "fabric.mod.json"
+    }
+    from(sourceSets.printer.output)
+    from(deltaPrinterModJson)
+}
+
+tasks.named("assemble") {
+    dependsOn deltaPrinterJar
+}
+
 if (providers.gradleProperty("withAxiom").isPresent()) {
     def axiomTest = configurations.detachedConfiguration(dependencies.create("maven.modrinth:axiom:${project.axiom_test_version}"))
     axiomTest.transitive = false
@@ -300,6 +387,15 @@ if (providers.gradleProperty("guideOnly").isPresent()) {
 if (providers.gradleProperty("materialsOnly").isPresent()) {
     tasks.named("runClientGameTest") {
         systemProperty "litematicaplus.materialsOnly", "true"
+    }
+}
+
+if (providers.gradleProperty("deltaTest").isPresent()) {
+    tasks.named("runClientGameTest") {
+        systemProperty "litematicaplus.deltaTest", providers.gradleProperty("deltaTest").get()
+        if (providers.gradleProperty("deltaOwnerTest").isPresent()) {
+            systemProperty "litematicaplus.deltaOwnerTest", providers.gradleProperty("deltaOwnerTest").get()
+        }
     }
 }
 

@@ -19,6 +19,7 @@ import org.lts.litematicaplus.placement.SchematicPlacement;
 import org.lts.litematicaplus.schematic.Schematic;
 import org.lts.litematicaplus.schematic.SchematicIo;
 import org.lts.litematicaplus.schematic.SchematicTrim;
+import org.lts.litematicaplus.util.LocalizedException;
 import org.lts.litematicaplus.util.Notify;
 import org.lts.litematicaplus.util.Workers;
 import org.lts.litematicaplus.world.LayerRange;
@@ -80,6 +81,7 @@ final class SavePlacementScreen extends Screen {
         this.saveButton = addRenderableWidget(FlatButton.primary(this.panelX + half + Theme.GAP, y, width - half - Theme.GAP,
                 Component.translatable("litematicaplus.save_placement.save"), button -> save()));
         updateButtons();
+        Ui.decorate(children());
     }
 
     private void updateButtons() {
@@ -95,12 +97,18 @@ final class SavePlacementScreen extends Screen {
 
     private void save() {
         PlacementRuntime runtime = GhostEngine.get().runtime(this.placement.id());
-        PlacementVolume volume = runtime == null ? null : runtime.volume();
         String clean = AreaView.cleanName(this.name);
-        if (volume == null || clean.isEmpty() || this.minecraft.level == null) {
+        if (runtime == null || !runtime.hasCurrentVolume() || clean.isEmpty() || this.minecraft.level == null) {
             status(Component.translatable("litematicaplus.save_placement.not_ready"), Theme.DANGER);
             return;
         }
+        try {
+            SchematicIo.requireKnownBlocks(this.placement.schematic());
+        } catch (LocalizedException exception) {
+            status(Notify.describe(exception), Theme.WARNING);
+            return;
+        }
+        PlacementVolume volume = runtime.volume();
         LayerRange scope = layerOnly ? GhostEngine.get().layer() : LayerRange.ALL;
         boolean trimmed = trim;
         Path directory = PlacementManager.schematicsDirectory();
@@ -160,5 +168,10 @@ final class SavePlacementScreen extends Screen {
     @Override
     public void onClose() {
         this.minecraft.gui.setScreen(this.parent);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
     }
 }

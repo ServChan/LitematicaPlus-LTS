@@ -19,6 +19,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.function.BiPredicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -308,6 +309,11 @@ public final class GhostEngine {
 
     public List<Mismatch> nearestMismatches(PlacementRuntime runtime, Vec3 from, int limit, boolean[] typeEnabled,
             boolean[] paletteFilter) {
+        return nearestMismatches(runtime, from, limit, typeEnabled, paletteFilter, null);
+    }
+
+    public List<Mismatch> nearestMismatches(PlacementRuntime runtime, Vec3 from, int limit, boolean[] typeEnabled,
+            boolean[] paletteFilter, BiPredicate<BlockPos, BlockState> positionFilter) {
         List<Mismatch> result = new ArrayList<>();
         PlacementVolume volume = runtime == null ? null : runtime.volume;
         if (volume == null || limit <= 0) {
@@ -342,21 +348,24 @@ public final class GhostEngine {
         }
         candidates.sort((a, b) -> Double.compare(a.distance(), b.distance()));
         MismatchHeap heap = new MismatchHeap(limit);
+        BlockState[] palette = volume.palette();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (Candidate candidate : candidates) {
             if (heap.full() && candidate.distance() > heap.worst()) {
                 break;
             }
             SectionSlot slot = candidate.slot();
             byte[] categories = slot.verdict.categories();
-            GhostSection filtered = paletteFilter == null && !runtime.anyHidden ? null : volume.section(slot.key);
+            GhostSection filtered = paletteFilter == null && positionFilter == null && !runtime.anyHidden ? null : volume.section(slot.key);
             for (int index = 0; index < GhostSection.VOLUME; index++) {
                 byte category = categories[index];
                 if (!wanted[category]) {
                     continue;
                 }
+                int paletteIndex = -1;
                 if (filtered != null) {
                     short value = filtered.get(index);
-                    int paletteIndex = value & 0xFFFF;
+                    paletteIndex = value & 0xFFFF;
                     if (paletteFilter != null && (value == GhostSection.OUTSIDE || paletteIndex >= paletteFilter.length
                             || !paletteFilter[paletteIndex])) {
                         continue;
@@ -374,10 +383,14 @@ public final class GhostEngine {
                 double dx = x + 0.5 - from.x;
                 double dy = y + 0.5 - from.y;
                 double dz = z + 0.5 - from.z;
-                heap.offer(dx * dx + dy * dy + dz * dz, slot, index, category);
+                double distance = dx * dx + dy * dy + dz * dz;
+                if (positionFilter != null && (heap.full() && distance >= heap.worst()
+                        || paletteIndex < 0 || paletteIndex >= palette.length || !positionFilter.test(pos.set(x, y, z), palette[paletteIndex]))) {
+                    continue;
+                }
+                heap.offer(distance, slot, index, category);
             }
         }
-        BlockState[] palette = volume.palette();
         for (int i = 0; i < heap.size; i++) {
             SectionSlot slot = heap.slots[i];
             int index = heap.indices[i];
@@ -722,6 +735,7 @@ public final class GhostEngine {
             });
         } catch (RejectedExecutionException exception) {
             runtime.building = false;
+            placement.markBuildFailed(Notify.describe(exception));
         }
     }
 

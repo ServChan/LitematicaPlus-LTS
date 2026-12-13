@@ -162,12 +162,21 @@ public final class SchematicIo {
     }
 
     public static void write(Path path, Schematic schematic) throws IOException {
+        requireKnownBlocks(schematic);
         SchematicExport.Format format = SchematicExport.Format.of(path.getFileName().toString());
         if (format == SchematicExport.Format.BLUEPRINT) {
             writeBlueprint(path, schematic);
             return;
         }
         writeRoot(path, format == null ? LitematicCodec.write(schematic) : SchematicExport.encode(schematic, format));
+    }
+
+    public static void requireKnownBlocks(Schematic schematic) throws LocalizedException {
+        int unknown = schematic.metadata().unknownStates;
+        if (unknown > 0) {
+            throw new LocalizedException("litematicaplus.error.export_unknown_blocks",
+                    "Cannot save schematic with " + unknown + " unknown block states", unknown);
+        }
     }
 
     private static void writeBlueprint(Path path, Schematic schematic) throws IOException {

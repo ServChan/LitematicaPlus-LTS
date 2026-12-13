@@ -16,6 +16,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -35,6 +36,7 @@ import org.lts.litematicaplus.hud.InfoHud;
 import org.lts.litematicaplus.materials.ContainerMemory;
 import org.lts.litematicaplus.materials.CountParser;
 import org.lts.litematicaplus.materials.EnderChestMemory;
+import org.lts.litematicaplus.materials.MaterialCache;
 import org.lts.litematicaplus.materials.MaterialExport;
 import org.lts.litematicaplus.materials.MaterialList;
 import org.lts.litematicaplus.materials.MaterialReport;
@@ -69,9 +71,12 @@ final class MaterialsView extends TabView {
     private final Map<MaterialList.Entry, RowText> rowText = new IdentityHashMap<>();
     private final Map<Item, Set<Block>> blocksByItem = new IdentityHashMap<>();
     private FlatButton hideGhosts;
-    private EditBox searchBox;
+    private InkField searchBox;
     private EditBox collectedBox;
+    private FlatButton locateButton;
     private FlatButton markButton;
+    private FlatButton targetButton;
+    private SchematicPlacement target;
     private FlatButton clearMarks;
     private boolean syncing;
     private Item editing;
@@ -124,7 +129,12 @@ final class MaterialsView extends TabView {
 
     @Override
     void init() {
-        SchematicPlacement placement = PlacementManager.get().selected();
+        SchematicPlacement placement = MaterialCache.collectionTarget();
+        this.target = placement;
+        this.targetButton = null;
+        this.list = null;
+        this.collectedBox = null;
+        this.hideGhosts = null;
         if (placement == null) {
             add(FlatButton.primary(this.left + (this.width - 160) / 2, this.top + this.height / 2 + 30, 160,
                     tr("litematicaplus.overview.browse"), button -> this.screen.switchTab(HubScreen.Tab.SCHEMATICS)));
@@ -137,22 +147,32 @@ final class MaterialsView extends TabView {
         if (this.exporting) {
             exportRow();
         } else {
-            int third = (this.width - Theme.GAP * 2) / 3;
-            add(FlatButton.secondary(this.left, this.top, third, tr("litematicaplus.materials.sort",
+            int cell = (this.width - Theme.GAP * 3) / 4;
+            int step = cell + Theme.GAP;
+            add(FlatButton.secondary(this.left, this.top, cell, tr("litematicaplus.materials.sort",
                     tr("litematicaplus.materials.sort." + sort.name().toLowerCase(Locale.ROOT))), button -> {
                         sort = sort.next();
                         this.screen.refresh();
                     }));
-            add(FlatButton.secondary(this.left + third + Theme.GAP, this.top, third,
+            add(FlatButton.secondary(this.left + step, this.top, cell,
                     tr("litematicaplus.materials.hide_completed"), button -> {
                         hideCompleted = !hideCompleted;
                         recompute();
                     }).withState(() -> hideCompleted));
-            this.hideGhosts = add(FlatButton.secondary(this.left + (third + Theme.GAP) * 2, this.top,
-                    this.width - (third + Theme.GAP) * 2, tr("litematicaplus.materials.hide_ghosts"),
+            this.hideGhosts = add(FlatButton.secondary(this.left + 2 * step, this.top, cell,
+                    tr("litematicaplus.materials.hide_ghosts"),
                     button -> toggleGhosts()).withState(this::selectedHidden));
+            add(hint(FlatButton.secondary(this.left + 3 * step, this.top, this.width - 3 * step,
+                    tr("litematicaplus.resources.open"), button -> openResourceProject(placement)),
+                    "litematicaplus.resources.open.help"));
         }
-        int searchY = this.top + Theme.CONTROL_HEIGHT + 4;
+        int targetY = this.top + Theme.CONTROL_HEIGHT + 4;
+        boolean canSwitch = PlacementManager.get().placements().size() > 1;
+        this.targetButton = add(hint(FlatButton.secondary(this.left, targetY, this.width,
+                targetTitle(canSwitch), button -> changeTarget(button.shiftHeld())),
+                "litematicaplus.materials.switch_scheme.tip"));
+        this.targetButton.active = canSwitch;
+        int searchY = targetY + Theme.CONTROL_HEIGHT + 4;
         int actionWidth = Math.max(80, Math.min(120, this.width / 5));
         int searchWidth = this.width - (actionWidth + Theme.GAP) * 2;
         boolean hudRow = this.exporting && MaterialHud.enabled();
@@ -170,7 +190,7 @@ final class MaterialsView extends TabView {
             this.searchBox = null;
             hudExportRow(searchY, this.width - actionWidth - Theme.GAP);
         } else {
-            this.searchBox = field(this.left, searchY, searchWidth, query, tr("litematicaplus.materials.search"), 64);
+            this.searchBox = field(this.left, searchY, searchWidth, query, tr("litematicaplus.materials.search"), 64).clearable();
             this.searchBox.setResponder(value -> {
                 if (!value.equals(query)) {
                     query = value;
@@ -185,20 +205,28 @@ final class MaterialsView extends TabView {
         this.columnWidth = Math.max(44, Math.min(110, this.width / 5));
         this.showStacks = this.width >= 400;
         int barY = this.top + this.height - Theme.CONTROL_HEIGHT;
-        int third = (this.width - Theme.GAP * 2) / 3;
-        this.collectedBox = field(this.left, barY, third, "", tr("litematicaplus.materials.collected"), 24);
+        int quarter = (this.width - Theme.GAP * 3) / 4;
+        int step = quarter + Theme.GAP;
+        this.collectedBox = field(this.left, barY, quarter, "", tr("litematicaplus.materials.collected"), 24);
         hint(this.collectedBox, "litematicaplus.materials.collected.tip");
         this.collectedBox.setResponder(this::collectedChanged);
-        this.markButton = add(hint(FlatButton.secondary(this.left + third + Theme.GAP, barY, third,
+        this.locateButton = add(hint(FlatButton.secondary(this.left + step, barY, quarter,
+                tr("litematicaplus.materials.locate"), button -> {
+                    MaterialList.Entry entry = selectedEntry();
+                    if (entry != null) {
+                        locate(entry);
+                    }
+                }).withState(this::selectedFocused), "litematicaplus.materials.locate.tip"));
+        this.markButton = add(hint(FlatButton.secondary(this.left + 2 * step, barY, quarter,
                 tr("litematicaplus.materials.mark"), button -> toggleMark()).withState(this::selectedMarked),
                 "litematicaplus.materials.mark.tip"));
-        this.clearMarks = add(hint(FlatButton.secondary(this.left + (third + Theme.GAP) * 2, barY,
-                this.width - (third + Theme.GAP) * 2, tr("litematicaplus.materials.clear_marks"), button -> clearMarks()),
+        this.clearMarks = add(hint(FlatButton.secondary(this.left + 3 * step, barY,
+                this.width - 3 * step, tr("litematicaplus.materials.clear_marks"), button -> clearMarks()),
                 "litematicaplus.materials.clear_marks.tip"));
         this.list = add(new ListPanel<MaterialList.Entry>(this.left, listTop, this.width,
                 barY - 4 - listTop, Theme.ROW_HEIGHT, tr("litematicaplus.tab.materials"), this::renderRow)
                 .onSelect(entry -> syncEditor())
-                .onPress(this::locate)
+                .onActivate(this::locate)
                 .describe(entry -> InfoHud.stackOf(entry.item()).getHoverName().getString() + " " + entry.missing())
                 .empty(tr("litematicaplus.materials.empty_title"), tr("litematicaplus.materials.empty_hint")));
         recompute();
@@ -206,8 +234,33 @@ final class MaterialsView extends TabView {
         syncEditor();
     }
 
+    private boolean selectedFocused() {
+        MaterialList.Entry entry = selectedEntry();
+        return entry != null && entry.item() == ContainerMemory.focus();
+    }
+
     private MaterialList.Entry selectedEntry() {
         return this.list == null ? null : this.list.selectedItem();
+    }
+
+    private void changeTarget(boolean previous) {
+        List<SchematicPlacement> choices = PlacementManager.get().placements();
+        if (choices.size() < 2) {
+            return;
+        }
+        MaterialCache.selectCollectionTarget(MaterialCache.nextTarget(choices, this.target, previous));
+        this.scroll = 0;
+        this.status = null;
+        this.screen.rebuildNow(() -> this.targetButton);
+    }
+
+    private SchematicPlacement currentTarget() {
+        return this.target != null && PlacementManager.get().byId(this.target.id()) == this.target ? this.target : null;
+    }
+
+    private Component targetTitle(boolean canSwitch) {
+        Component title = tr("litematicaplus.panel.title", this.target.name());
+        return canSwitch ? Component.literal("‹› ").append(title) : title;
     }
 
     private boolean selectedMarked() {
@@ -233,7 +286,7 @@ final class MaterialsView extends TabView {
         if (this.syncing) {
             return;
         }
-        SchematicPlacement placement = PlacementManager.get().selected();
+        SchematicPlacement placement = currentTarget();
         MaterialList.Entry entry = selectedEntry();
         if (placement == null || entry == null || entry.item() != this.editing) {
             return;
@@ -252,7 +305,7 @@ final class MaterialsView extends TabView {
     }
 
     private void toggleMark() {
-        SchematicPlacement placement = PlacementManager.get().selected();
+        SchematicPlacement placement = currentTarget();
         MaterialList.Entry entry = selectedEntry();
         if (placement == null || entry == null) {
             status(tr("litematicaplus.materials.mark_pick"));
@@ -267,7 +320,7 @@ final class MaterialsView extends TabView {
     }
 
     private void clearMarks() {
-        SchematicPlacement placement = PlacementManager.get().selected();
+        SchematicPlacement placement = currentTarget();
         if (placement == null || placement.collected().isEmpty()) {
             status(tr("litematicaplus.materials.no_marks"));
             return;
@@ -280,7 +333,7 @@ final class MaterialsView extends TabView {
     }
 
     private void recompute() {
-        SchematicPlacement placement = PlacementManager.get().selected();
+        SchematicPlacement placement = currentTarget();
         if (placement == null || this.list == null) {
             this.entries = List.of();
             return;
@@ -337,6 +390,8 @@ final class MaterialsView extends TabView {
         if (ready && searching && shown.isEmpty()) {
             this.list.empty(tr("litematicaplus.materials.search_empty", query.strip()), tr(doneHidden > 0
                     ? "litematicaplus.materials.search_done_hint" : "litematicaplus.materials.search_empty_hint"));
+        } else if (ready && shown.isEmpty() && marked > 0) {
+            this.list.empty(tr("litematicaplus.materials.empty_title"), tr("litematicaplus.materials.marked_empty_hint"));
         }
         this.totalMissing = missing;
         this.anyPacked = packed;
@@ -530,7 +585,7 @@ final class MaterialsView extends TabView {
     }
 
     private MaterialReport currentReport(LocalDateTime now) {
-        SchematicPlacement placement = PlacementManager.get().selected();
+        SchematicPlacement placement = currentTarget();
         PlacementRuntime runtime = placement == null ? null : GhostEngine.get().runtime(placement.id());
         List<MaterialList.Entry> all = MaterialList.compute(runtime,
                 this.minecraft.player == null ? null : this.minecraft.player.getInventory(), sort);
@@ -542,6 +597,17 @@ final class MaterialsView extends TabView {
         MaterialReport.RawSection raw = RawMaterials.sectionFor(all, LitematicaPlusConfig.current().rawScopeAll
                 ? RawMaterials.Scope.ALL : RawMaterials.Scope.MISSING);
         return raw == null ? report : report.withRaw(raw);
+    }
+
+    private void openResourceProject(SchematicPlacement placement) {
+        PlacementRuntime runtime = GhostEngine.get().runtime(placement.id());
+        List<MaterialList.Entry> materials = MaterialList.compute(runtime, null, sort);
+        if (materials.isEmpty()) {
+            status(tr("litematicaplus.materials.export_empty"));
+            return;
+        }
+        MaterialReport report = MaterialReport.of(placement.name(), materials, LocalDateTime.now());
+        this.minecraft.gui.setScreen(new ResourceProjectScreen(this.screen, "placement:" + placement.id(), report));
     }
 
     private void export(MaterialExport.Format format) {
@@ -602,17 +668,32 @@ final class MaterialsView extends TabView {
 
     @Override
     void tick() {
+        if (this.target != MaterialCache.collectionTarget()) {
+            this.screen.refresh();
+            return;
+        }
+        if (this.targetButton != null) {
+            boolean canSwitch = PlacementManager.get().placements().size() > 1;
+            Component title = targetTitle(canSwitch);
+            if (!this.targetButton.getMessage().equals(title)) {
+                this.targetButton.setMessage(title);
+            }
+            this.targetButton.active = canSwitch;
+        }
         if (this.list != null) {
             this.scroll = this.list.scroll();
             MaterialList.Entry selected = this.list.selectedItem();
             if (this.hideGhosts != null) {
                 this.hideGhosts.active = selected != null && this.blocksByItem.containsKey(selected.item());
             }
+            if (this.locateButton != null) {
+                this.locateButton.active = selected != null && LitematicaPlusConfig.current().containerMemory;
+            }
             if (this.markButton != null) {
                 this.markButton.active = selected != null;
             }
             if (this.clearMarks != null) {
-                SchematicPlacement current = PlacementManager.get().selected();
+                SchematicPlacement current = currentTarget();
                 this.clearMarks.active = current != null && !current.collected().isEmpty();
             }
             if (this.collectedBox != null && (selected == null ? null : selected.item()) != this.editing
@@ -681,21 +762,53 @@ final class MaterialsView extends TabView {
     }
 
     @Override
+    boolean mouseClicked(MouseButtonEvent event) {
+        if (event.button() != InputConstants.MOUSE_BUTTON_LEFT || this.list == null) {
+            return false;
+        }
+        if (event.y() < this.headerY - 2 || event.y() > this.headerY + 10) {
+            return false;
+        }
+        int right = this.left + this.width - 7 - (this.list.maxScroll() > 0 ? 8 : 0);
+        MaterialList.Sort next = null;
+        if (event.x() >= right - this.columnWidth && event.x() <= right) {
+            next = MaterialList.Sort.SHORTFALL;
+        } else if (event.x() >= right - this.columnWidth * 2 && event.x() < right - this.columnWidth) {
+            next = MaterialList.Sort.MISSING;
+        } else if (event.x() >= right - this.columnWidth * 3 - 10 && event.x() < right - this.columnWidth * 2) {
+            next = MaterialList.Sort.TOTAL;
+        } else if (event.x() >= this.left && event.x() < right - this.columnWidth * 3 - 10) {
+            next = MaterialList.Sort.NAME;
+        }
+        if (next != null && next != sort) {
+            sort = next;
+            this.screen.refresh();
+            return true;
+        }
+        return false;
+    }
+
+    @Override
     void extract(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        if (PlacementManager.get().selected() == null) {
+        if (this.target == null) {
             Ui.emptyState(graphics, this.font, this.left, this.top, this.width, this.height,
                     tr("litematicaplus.placements.empty_title"), tr("litematicaplus.materials.no_placement_hint"));
             return;
         }
         int headerY = this.headerY;
-        int right = this.left + this.width - 7 - (this.list != null && this.list.items().size() * Theme.ROW_HEIGHT
-                > this.list.getHeight() ? 5 : 0);
-        graphics.text(this.font, tr("litematicaplus.materials.column_item"), this.left + 27, headerY, Theme.ACCENT, false);
-        Ui.right(graphics, this.font, header(0, "litematicaplus.materials.column_have"), right, headerY, Theme.ACCENT);
-        Ui.right(graphics, this.font, header(1, "litematicaplus.materials.column_missing"), right - this.columnWidth,
-                headerY, Theme.ACCENT);
-        Ui.right(graphics, this.font, header(2, "litematicaplus.materials.column_total"),
-                right - this.columnWidth * 2 - 10, headerY, Theme.ACCENT);
+        int right = this.left + this.width - 7 - (this.list != null && this.list.maxScroll() > 0 ? 8 : 0);
+        String itemTitle = tr("litematicaplus.materials.column_item").getString() + (sort == MaterialList.Sort.NAME ? " \u25be" : "");
+        String haveTitle = header(0, "litematicaplus.materials.column_have") + (sort == MaterialList.Sort.SHORTFALL ? " \u25be" : "");
+        String missTitle = header(1, "litematicaplus.materials.column_missing") + (sort == MaterialList.Sort.MISSING ? " \u25be" : "");
+        String totalTitle = header(2, "litematicaplus.materials.column_total") + (sort == MaterialList.Sort.TOTAL ? " \u25be" : "");
+        graphics.text(this.font, itemTitle, this.left + 27, headerY,
+                sort == MaterialList.Sort.NAME ? Theme.MENU_ACCENT : Theme.TEXT_DIM, false);
+        Ui.right(graphics, this.font, haveTitle, right, headerY,
+                sort == MaterialList.Sort.SHORTFALL ? Theme.MENU_ACCENT : Theme.TEXT_DIM);
+        Ui.right(graphics, this.font, missTitle, right - this.columnWidth, headerY,
+                sort == MaterialList.Sort.MISSING ? Theme.MENU_ACCENT : Theme.TEXT_DIM);
+        Ui.right(graphics, this.font, totalTitle, right - this.columnWidth * 2 - 10, headerY,
+                sort == MaterialList.Sort.TOTAL ? Theme.MENU_ACCENT : Theme.TEXT_DIM);
     }
 
     private String header(int index, String key) {

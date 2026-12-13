@@ -407,10 +407,26 @@ final class FeaturesSuite {
 
     private static void inventoryHighlight(ClientGameTestContext context, TestSingleplayerContext world) {
         BlockPos spot = BASE.east(6);
-        RegionBuilder builder = new RegionBuilder("Highlight", 0, 0, 0, 1, 1, 1);
+        BlockPos support = spot.east();
+        BlockPos snow = support.above();
+        BlockPos torch = support.east();
+        BlockPos sandBase = torch.east();
+        BlockPos sand = sandBase.above();
+        BlockPos stoneBase = sandBase.east();
+        BlockPos snowOnStone = stoneBase.above();
+        RegionBuilder builder = new RegionBuilder("Highlight", 0, 0, 0, 5, 2, 1);
         builder.set(0, 0, 0, Blocks.DIRT.defaultBlockState());
+        builder.set(1, 0, 0, Blocks.DARK_OAK_FENCE.defaultBlockState());
+        builder.set(1, 1, 0, Blocks.SNOW.defaultBlockState());
+        builder.set(2, 0, 0, Blocks.WALL_TORCH.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING,
+                        net.minecraft.core.Direction.EAST));
+        builder.set(3, 0, 0, Blocks.STONE.defaultBlockState());
+        builder.set(3, 1, 0, Blocks.SAND.defaultBlockState());
+        builder.set(4, 0, 0, Blocks.STONE.defaultBlockState());
+        builder.set(4, 1, 0, Blocks.SNOW.defaultBlockState());
         Path file = write(context, "Highlight", builder);
-        world.getServer().runCommand("setblock " + at(spot) + " minecraft:air");
+        world.getServer().runCommand("fill " + at(spot) + " " + at(snowOnStone) + " minecraft:air");
         world.getServer().runCommand("gamemode survival @p");
         world.getServer().runCommand("clear @p");
         world.getServer().runCommand("tp @p " + (spot.getX() + 0.5) + " " + spot.getY() + " " + (spot.getZ() - 2.5) + " 0 20");
@@ -425,7 +441,48 @@ final class FeaturesSuite {
         world.getConnection().waitForClientboundPackets();
         context.waitTicks(25);
         boolean litWith = context.computeOnClient(client -> InventoryHighlight.positions().contains(spot));
+        world.getServer().runCommand("item replace entity @p hotbar.5 with minecraft:snow 3");
+        world.getServer().runCommand("item replace entity @p hotbar.6 with minecraft:torch 3");
+        world.getServer().runCommand("item replace entity @p hotbar.7 with minecraft:sand 3");
+        world.getConnection().waitForClientboundPackets();
+        context.waitTicks(25);
+        LitematicaPlusGameTest.require(context.computeOnClient(client -> !InventoryHighlight.positions().contains(snow)),
+                "snow in the inventory should not light up the layer while the schematic's fence is still missing");
+        LitematicaPlusGameTest.require(context.computeOnClient(client -> !InventoryHighlight.positions().contains(torch)
+                        && !InventoryHighlight.positions().contains(sand)),
+                "a wall torch without a wall and sand over air should both stay unhighlighted");
+
+        LitematicaPlusGameTest.require(context.computeOnClient(client -> !InventoryHighlight.positions().contains(snowOnStone)),
+                "snow must wait when the planned stone is missing and not in the inventory");
+        world.getServer().runCommand("item replace entity @p hotbar.8 with minecraft:stone 2");
+        world.getServer().runCommand("item replace entity @p hotbar.3 with minecraft:dark_oak_fence");
+        world.getConnection().waitForClientboundPackets();
+        context.waitFor(client -> InventoryHighlight.positions().containsAll(java.util.List.of(snowOnStone, sand)), 100);
+        LitematicaPlusGameTest.require(context.computeOnClient(client -> client.level.getBlockState(stoneBase).isAir()
+                        && !InventoryHighlight.positions().contains(snow)),
+                "planned stone can support snow, but carrying the fence must not validate snow above it");
+        world.getServer().runCommand("clear @p minecraft:stone");
+        world.getConnection().waitForClientboundPackets();
+        context.waitFor(client -> !InventoryHighlight.positions().contains(snowOnStone)
+                && !InventoryHighlight.positions().contains(sand), 100);
+
+        world.getServer().runCommand("setblock " + at(support) + " minecraft:dark_oak_fence");
+        world.getConnection().waitForClientboundPackets();
+        context.waitTicks(25);
+        LitematicaPlusGameTest.require(context.computeOnClient(client -> !InventoryHighlight.positions().contains(snow)),
+                "a real fence is still not valid vanilla support for a snow layer");
+
+        world.getServer().runCommand("setblock " + at(support) + " minecraft:stone");
+        world.getServer().runCommand("setblock " + at(sandBase) + " minecraft:stone");
+        world.getConnection().waitForClientboundPackets();
+        context.waitFor(client -> InventoryHighlight.positions().containsAll(java.util.List.of(snow, torch, sand)), 100);
         context.takeScreenshot("12b_inventory_highlight");
+
+        world.getServer().runCommand("setblock " + at(support) + " minecraft:air");
+        world.getServer().runCommand("setblock " + at(sandBase) + " minecraft:air");
+        world.getConnection().waitForClientboundPackets();
+        context.waitFor(client -> !InventoryHighlight.positions().contains(snow)
+                && !InventoryHighlight.positions().contains(torch) && !InventoryHighlight.positions().contains(sand), 100);
         config(context, config -> config.inventoryHighlight = false);
         context.runOnClient(client -> PlacementManager.get().remove(placement));
         world.getServer().runCommand("gamemode creative @p");
@@ -437,9 +494,12 @@ final class FeaturesSuite {
 
     private static void dirtForGrassAndShovelGuard(ClientGameTestContext context, TestSingleplayerContext world) {
         BlockPos spot = BASE.east(14);
-        RegionBuilder builder = new RegionBuilder("Soil", 0, 0, 0, 1, 1, 1);
-        builder.set(0, 0, 0, Blocks.GRASS_BLOCK.defaultBlockState());
+        BlockPos slab = spot.north();
+        RegionBuilder builder = new RegionBuilder("Soil", 0, 0, 0, 1, 1, 2);
+        builder.set(0, 0, 0, Blocks.STONE_SLAB.defaultBlockState());
+        builder.set(0, 0, 1, Blocks.GRASS_BLOCK.defaultBlockState());
         Path file = write(context, "Soil", builder);
+        world.getServer().runCommand("setblock " + at(slab) + " minecraft:air");
         world.getServer().runCommand("setblock " + at(spot) + " minecraft:air");
         world.getServer().runCommand("gamemode survival @p");
         world.getServer().runCommand("clear @p");
@@ -453,10 +513,15 @@ final class FeaturesSuite {
             config.toolUseGuard = true;
         });
         context.runOnClient(client -> client.player.getInventory().setSelectedSlot(0));
-        SchematicPlacement placement = context.computeOnClient(client -> PlacementManager.get().create(file, spot));
+        SchematicPlacement placement = context.computeOnClient(client -> PlacementManager.get().create(file, slab));
         context.waitFor(client -> GhostEngine.get().categoryAt(spot.getX(), spot.getY(), spot.getZ())
+                == MismatchType.MISSING && GhostEngine.get().categoryAt(slab.getX(), slab.getY(), slab.getZ())
                 == MismatchType.MISSING, 400);
         context.waitTicks(6);
+        LitematicaPlusGameTest.require(context.computeOnClient(client -> {
+            var first = org.lts.litematicaplus.tool.GhostRaycast.trace(client, hit -> true);
+            return first != null && first.pos().equals(slab);
+        }), "the sight ray must encounter the unavailable slab before the grass");
         boolean dirt = false;
         for (int attempt = 0; attempt < 4 && !dirt; attempt++) {
             context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_RIGHT);
@@ -481,7 +546,7 @@ final class FeaturesSuite {
         world.getServer().runCommand("gamemode creative @p");
         world.getServer().runCommand("clear @p");
         world.getConnection().waitForClientboundPackets();
-        LitematicaPlusGameTest.require(dirt, "easy place should put dirt where the schematic has grass when there is no grass");
+        LitematicaPlusGameTest.require(dirt, "easy place should skip the unavailable slab and place the dirt substitute behind it");
         LitematicaPlusGameTest.require(untouched, "a shovel click must not turn the schematic dirt into a path");
     }
 

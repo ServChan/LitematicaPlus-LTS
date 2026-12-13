@@ -63,7 +63,7 @@ public final class LitematicaPlusGameTest implements FabricClientGameTest {
         }
         TestWorldSave save;
         int expectedPlacements;
-        for (HubScreen.Tab tab : HubScreen.Tab.values()) {
+        for (HubScreen.Tab tab : HubScreen.availableTabs()) {
             context.setScreen(() -> new HubScreen(null, tab));
             context.waitTicks(4);
         }
@@ -77,6 +77,11 @@ public final class LitematicaPlusGameTest implements FabricClientGameTest {
                 .adjustSettings(settings -> settings.setGameMode(WorldCreationUiState.SelectedGameMode.CREATIVE))
                 .create()) {
             world.getConnection().waitForChunksRender();
+            if (System.getProperty("litematicaplus.deltaTest") != null) {
+                DeltaSuite.run(context, world);
+                checkHealthy();
+                return;
+            }
             if (System.getProperty("litematicaplus.mapOnly") != null) {
                 mapView(context, world);
                 return;
@@ -168,14 +173,14 @@ public final class LitematicaPlusGameTest implements FabricClientGameTest {
             settle(context, placement);
             LayersSuite.preview(context, file);
 
-            for (HubScreen.Tab tab : HubScreen.Tab.values()) {
+            for (HubScreen.Tab tab : HubScreen.availableTabs()) {
                 context.setScreen(() -> new HubScreen(null, tab));
                 context.waitTicks(tab == HubScreen.Tab.SCHEMATICS ? 25 : 12);
                 context.takeScreenshot("gui_" + tab.name().toLowerCase(java.util.Locale.ROOT));
             }
             context.getInput().resizeWindow(1920, 1080);
             context.waitTicks(10);
-            for (HubScreen.Tab tab : HubScreen.Tab.values()) {
+            for (HubScreen.Tab tab : HubScreen.availableTabs()) {
                 context.setScreen(() -> new HubScreen(null, tab));
                 context.waitTicks(tab == HubScreen.Tab.SCHEMATICS ? 25 : 12);
                 context.takeScreenshot("wide_" + tab.name().toLowerCase(java.util.Locale.ROOT));

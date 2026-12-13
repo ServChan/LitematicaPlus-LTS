@@ -17,6 +17,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import org.lts.litematicaplus.LitematicaPlusConfig;
 import org.lts.litematicaplus.hud.InfoHud;
@@ -61,7 +62,20 @@ final class ReplacementsView extends TabView {
 
     private static boolean replaceable(Block block) {
         BlockState state = block.defaultBlockState();
-        return !state.isAir() && block != Blocks.STRUCTURE_VOID && !state.hasBlockEntity() && block.asItem() != Items.AIR;
+        return !state.isAir() && block != Blocks.STRUCTURE_VOID && block.asItem() != Items.AIR;
+    }
+
+    private static BlockEntityType<?> entityType(Block block) {
+        BlockState state = block.defaultBlockState();
+        if (!state.hasBlockEntity()) {
+            return null;
+        }
+        for (BlockEntityType<?> type : BuiltInRegistries.BLOCK_ENTITY_TYPE) {
+            if (type.isValid(state)) {
+                return type;
+            }
+        }
+        return null;
     }
 
     private static Choice choice(Block block) {
@@ -133,7 +147,7 @@ final class ReplacementsView extends TabView {
         }
         int rightX = this.left + half + Theme.GAP;
         int rightWidth = this.width - half - Theme.GAP;
-        EditBox search = field(rightX, listTop, rightWidth, query, tr("litematicaplus.replace.search"), 64);
+        EditBox search = field(rightX, listTop, rightWidth, query, tr("litematicaplus.replace.search"), 64).clearable();
         search.setResponder(value -> {
             query = value;
             updateCandidates(placement);
@@ -189,10 +203,14 @@ final class ReplacementsView extends TabView {
         }
         String needle = query.strip().toLowerCase(Locale.ROOT);
         StateComparator comparator = StateComparator.get();
+        BlockEntityType<?> sourceType = entityType(source);
         List<Candidate> similar = new ArrayList<>();
         List<Candidate> rest = new ArrayList<>();
         for (Choice choice : catalogue()) {
             if (choice.block() == source || !needle.isEmpty() && !choice.search().contains(needle)) {
+                continue;
+            }
+            if (entityType(choice.block()) != sourceType) {
                 continue;
             }
             if (comparator.sameGroup(source, choice.block())) {

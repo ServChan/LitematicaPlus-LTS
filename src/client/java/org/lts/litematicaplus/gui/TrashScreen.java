@@ -258,4 +258,9 @@ public final class TrashScreen extends Screen {
     public void onClose() {
         this.minecraft.gui.setScreen(this.parent);
     }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
 }

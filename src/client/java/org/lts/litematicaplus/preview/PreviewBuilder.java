@@ -121,10 +121,14 @@ public final class PreviewBuilder {
                             }
                             RenderShape shape = state.getRenderShape();
                             if (shape == RenderShape.MODEL) {
+                                int quadsBefore = builder.quads();
                                 try {
                                     renderer.tesselateBlock(output, worldX, worldY, worldZ, world, cursor, state,
                                             models.get(state), state.getSeed(cursor));
                                 } catch (RuntimeException exception) {
+                                    addCube(builder, world, cursor, state, 1.0F);
+                                }
+                                if (builder.quads() == quadsBefore && state.hasBlockEntity() && fluid.isEmpty()) {
                                     addCube(builder, world, cursor, state, 1.0F);
                                 }
                             } else if (state.hasBlockEntity() && fluid.isEmpty()) {

@@ -17,6 +17,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemContainerContents;
 import org.lts.litematicaplus.LitematicaPlusConfig;
 import org.lts.litematicaplus.compat.InventoryLocks;
+import org.lts.litematicaplus.placement.PlacementManager;
+import org.lts.litematicaplus.placement.SchematicPlacement;
 
 final class TransferJob {
     enum Kind {
@@ -37,6 +39,7 @@ final class TransferJob {
     private static final int MOUNT_STORAGE_START = 2;
 
     private final Kind kind;
+    private final SchematicPlacement placement;
     private final Set<Item> only;
     private final boolean everything;
     private final int containerId;
@@ -44,8 +47,10 @@ final class TransferJob {
     private int steps;
     private boolean clicked;
 
-    TransferJob(Kind kind, Set<Item> only, boolean everything, AbstractContainerMenu menu, Inventory inventory) {
+    TransferJob(Kind kind, SchematicPlacement placement, Set<Item> only, boolean everything, AbstractContainerMenu menu,
+            Inventory inventory) {
         this.kind = kind;
+        this.placement = placement;
         this.only = only;
         this.everything = everything;
         this.containerId = menu.containerId;
@@ -54,6 +59,10 @@ final class TransferJob {
 
     Kind kind() {
         return this.kind;
+    }
+
+    SchematicPlacement placement() {
+        return this.placement;
     }
 
     boolean concerns(Item item) {
@@ -107,8 +116,11 @@ final class TransferJob {
         if (++this.steps > MAX_STEPS) {
             return Outcome.DONE;
         }
+        if (PlacementManager.get().byId(this.placement.id()) != this.placement || !ContainerHelper.canUse(this.placement)) {
+            return Outcome.INTERRUPTED;
+        }
         MaterialCache.invalidate();
-        MaterialCache.Snapshot snapshot = MaterialCache.get();
+        MaterialCache.Snapshot snapshot = MaterialCache.get(this.placement);
         return this.kind == Kind.TAKE ? take(minecraft, menu, snapshot) : deposit(minecraft, menu, snapshot);
     }
 

@@ -63,12 +63,24 @@ abstract class TabView {
         return false;
     }
 
+    boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        return false;
+    }
+
+    boolean mouseReleased(MouseButtonEvent event) {
+        return false;
+    }
+
+    boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        return false;
+    }
+
     protected <T extends GuiEventListener & Renderable & NarratableEntry> T add(T widget) {
         return this.screen.addWidgetPublic(widget);
     }
 
-    protected EditBox field(int x, int y, int w, String value, Component hint, int maxLength) {
-        EditBox box = new InkField(this.font, x, y, w, Theme.CONTROL_HEIGHT, hint);
+    protected InkField field(int x, int y, int w, String value, Component hint, int maxLength) {
+        InkField box = new InkField(this.font, x, y, w, Theme.CONTROL_HEIGHT, hint);
         box.setMaxLength(maxLength);
         box.setValue(value == null ? "" : value);
         box.setHint(hint);

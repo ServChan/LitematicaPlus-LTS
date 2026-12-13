@@ -17,6 +17,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Item;
 import org.lts.litematicaplus.LitematicaPlusConfig;
 import org.lts.litematicaplus.engine.GhostEngine;
+import org.lts.litematicaplus.gui.DeltaTestAccess;
 import org.lts.litematicaplus.gui.HubScreen;
 import org.lts.litematicaplus.gui.ListPanel;
 import org.lts.litematicaplus.gui.RawMaterialsScreen;
@@ -35,6 +36,7 @@ final class UiSuite {
     }
 
     static void run(ClientGameTestContext context, TestSingleplayerContext world) {
+        context.runOnClient(client -> DeltaTestAccess.register());
         world.getServer().runCommand("tp @p -2.5 -59 -2.5 -45 12");
         context.waitTicks(10);
         Path file = context.computeOnClient(client -> {
@@ -71,6 +73,7 @@ final class UiSuite {
             }
             return before;
         });
+        taskNavigation(context);
         screens(context, placement);
         context.runOnClient(client -> {
             LitematicaPlusConfig config = LitematicaPlusConfig.currentCopy();
@@ -123,7 +126,7 @@ final class UiSuite {
             context.getInput().resizeWindow(size[0], size[1]);
             context.waitTicks(10);
             String prefix = "ui_" + size[0] + "_";
-            for (HubScreen.Tab tab : HubScreen.Tab.values()) {
+            for (HubScreen.Tab tab : HubScreen.availableTabs()) {
                 context.setScreen(() -> new HubScreen(null, tab));
                 context.waitTicks(tab == HubScreen.Tab.SCHEMATICS ? 25 : 8);
                 String name = prefix + tab.name().toLowerCase(Locale.ROOT);
@@ -146,7 +149,41 @@ final class UiSuite {
         System.out.println("UI-AUDIT done, problems: " + problems.size());
     }
 
+    private static void taskNavigation(ClientGameTestContext context) {
+        context.setScreen(() -> new HubScreen(null, HubScreen.Tab.OVERVIEW));
+        context.waitTicks(5);
+        String zones = TestUi.text("litematicaplus.tab.zones");
+        LitematicaPlusGameTest.require(!TestUi.hasLabel(context, zones), "zones should be hidden until More is opened");
+        TestUi.clickLabel(context, TestUi.text("litematicaplus.menu.more", "▸"));
+        context.takeScreenshot("task_navigation_expanded");
+        TestUi.clickLabel(context, zones);
+        requireTab(context, HubScreen.Tab.ZONES);
+        TestUi.clickLabel(context, TestUi.text("litematicaplus.tab.overview"));
+        for (HubScreen.Tab task : List.of(HubScreen.Tab.LAYERS, HubScreen.Tab.MATERIALS, HubScreen.Tab.VERIFIER)) {
+            TestUi.clickLastLabel(context, TestUi.text("litematicaplus.tab." + task.name().toLowerCase(Locale.ROOT)));
+            requireTab(context, task);
+            TestUi.clickLabel(context, TestUi.text("litematicaplus.tab.overview"));
+        }
+        TestUi.clickLabel(context, TestUi.text("litematicaplus.menu.close"));
+        LitematicaPlusGameTest.require(context.computeOnClient(client -> client.gui.screen() == null),
+                "Back to game did not close the hub");
+    }
+
+    private static void requireTab(ClientGameTestContext context, HubScreen.Tab tab) {
+        LitematicaPlusGameTest.require(
+                context.computeOnClient(client -> client.gui.screen() instanceof HubScreen hub && hub.tab() == tab),
+                "task navigation did not open " + tab);
+    }
+
     private static void settings(ClientGameTestContext context, String prefix, List<String> problems) {
+        String allCategories = TestUi.text("litematicaplus.settings.all_categories");
+        if (TestUi.hasLabel(context, allCategories)) {
+            search(context, prefix + "settings_search_advanced", "verify_block_data", problems);
+            LitematicaPlusGameTest.require(TestUi.hasLabel(context, TestUi.text("litematicaplus.option.verify_block_data")),
+                    "search did not find an option from a hidden category");
+            search(context, prefix + "settings_basic", "", problems);
+            TestUi.clickLabel(context, allCategories);
+        }
         for (String category : CATEGORIES) {
             TestUi.clickLastLabel(context, TestUi.text("litematicaplus.settings.category." + category));
             context.waitTicks(3);

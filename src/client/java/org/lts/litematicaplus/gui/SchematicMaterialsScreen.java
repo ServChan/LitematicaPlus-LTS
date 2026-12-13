@@ -133,29 +133,33 @@ final class SchematicMaterialsScreen extends Screen {
         if (this.exporting) {
             exportRow(y);
         } else {
-            int quarter = (this.panelWidth - Theme.GAP * 4) / 5;
-            addRenderableWidget(FlatButton.secondary(this.panelX, y, quarter, Component.translatable(
+            int cell = (this.panelWidth - Theme.GAP * 5) / 6;
+            int step = cell + Theme.GAP;
+            addRenderableWidget(FlatButton.secondary(this.panelX, y, cell, Component.translatable(
                     "litematicaplus.materials.sort", Component.translatable(byName ? "litematicaplus.materials.sort.name"
                             : "litematicaplus.materials.sort.total")), button -> {
                                 byName = !byName;
                                 rebuild();
                             }));
-            addRenderableWidget(FlatButton.secondary(this.panelX + quarter + Theme.GAP, y, quarter,
+            addRenderableWidget(FlatButton.secondary(this.panelX + step, y, cell,
                     Component.translatable("litematicaplus.materials.export"), button -> {
                         this.exporting = true;
                         rebuild();
                     }));
-            addRenderableWidget(FlatButton.secondary(this.panelX + (quarter + Theme.GAP) * 2, y, quarter,
+            addRenderableWidget(FlatButton.secondary(this.panelX + 2 * step, y, cell,
                     Component.translatable("litematicaplus.materials.export_clipboard"), button -> copy()));
-            addRenderableWidget(Ui.hint(FlatButton.secondary(this.panelX + (quarter + Theme.GAP) * 3, y, quarter,
+            addRenderableWidget(Ui.hint(FlatButton.secondary(this.panelX + 3 * step, y, cell,
                     Component.translatable("litematicaplus.raw.open"), button -> openRaw()),
                     Component.translatable("litematicaplus.raw.open_file.tip")));
-            addRenderableWidget(FlatButton.primary(this.panelX + (quarter + Theme.GAP) * 4, y,
-                    this.panelWidth - (quarter + Theme.GAP) * 4, Component.translatable("gui.back"), button -> onClose()));
+            addRenderableWidget(Ui.hint(FlatButton.secondary(this.panelX + 4 * step, y, cell,
+                    Component.translatable("litematicaplus.resources.open"), button -> openResourceProject()),
+                    Component.translatable("litematicaplus.resources.open.help")));
+            addRenderableWidget(FlatButton.primary(this.panelX + 5 * step, y, this.panelWidth - 5 * step,
+                    Component.translatable("gui.back"), button -> onClose()));
         }
         y += Theme.CONTROL_HEIGHT + 4;
         this.search = new InkField(this.font, this.panelX, y, this.panelWidth, Theme.CONTROL_HEIGHT,
-                Component.translatable("litematicaplus.materials.search"));
+                Component.translatable("litematicaplus.materials.search")).clearable();
         this.search.setMaxLength(64);
         this.search.setValue(this.query);
         this.search.setHint(Component.translatable("litematicaplus.materials.search"));
@@ -178,6 +182,7 @@ final class SchematicMaterialsScreen extends Screen {
                 .empty(Component.translatable("litematicaplus.materials.empty_title"),
                         Component.translatable("litematicaplus.schematics.materials.empty_hint")));
         refilter();
+        Ui.decorate(children());
     }
 
     private void rebuild() {
@@ -192,6 +197,17 @@ final class SchematicMaterialsScreen extends Screen {
         }
         this.minecraft.gui.setScreen(new RawMaterialsScreen(this, RawMaterialsScreen.Source.fixed(this.schematicName,
                 this.all)));
+    }
+
+    private void openResourceProject() {
+        if (this.loading || this.all.isEmpty()) {
+            status(Component.translatable(this.loading ? "litematicaplus.schematics.loading"
+                    : "litematicaplus.materials.export_empty"));
+            return;
+        }
+        MaterialReport report = MaterialReport.of(this.schematicName, this.all, LocalDateTime.now());
+        String key = "schematic:" + this.file.toAbsolutePath().normalize();
+        this.minecraft.gui.setScreen(new ResourceProjectScreen(this, key, report));
     }
 
     private void exportRow(int y) {
@@ -340,5 +356,10 @@ final class SchematicMaterialsScreen extends Screen {
     @Override
     public void onClose() {
         this.minecraft.gui.setScreen(this.parent);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
     }
 }

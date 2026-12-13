@@ -74,10 +74,20 @@ final class SchematicsView extends TabView {
     private static Sort sort = Sort.NAME;
     private static boolean descending;
 
+    private enum Drawer {
+        NONE,
+        EXPORT,
+        MORE
+    }
+
     private ListPanel<Entry> list;
+    private Drawer drawer = Drawer.NONE;
     private FlatButton placeButton;
     private FlatButton placeSavedButton;
+    private FlatButton openFolderEntryButton;
     private FlatButton placeEditButton;
+    private FlatButton exportDrawerButton;
+    private FlatButton moreDrawerButton;
     private boolean editingPlace;
     private boolean placeSaving;
     private String[] placeFields = {"", "", ""};
@@ -188,64 +198,84 @@ final class SchematicsView extends TabView {
                 }));
         directionButton.setTooltip(Tooltip.create(tr(descending ? "litematicaplus.schematics.sort.descending"
                 : "litematicaplus.schematics.sort.ascending")));
-        EditBox search = field(this.left, this.top, searchWidth, filter, tr("litematicaplus.schematics.search"), 64);
+        InkField search = field(this.left, this.top, searchWidth, filter, tr("litematicaplus.schematics.search"), 64).clearable();
         search.setResponder(value -> {
             filter = value;
             applyFilter();
         });
+        int bottomY = this.top + this.height - Theme.CONTROL_HEIGHT;
         this.list = add(new ListPanel<Entry>(this.left, this.top + Theme.CONTROL_HEIGHT + 4, listWidth,
-                this.height - Theme.CONTROL_HEIGHT - 4, Theme.ROW_HEIGHT, tr("litematicaplus.tab.schematics"),
+                bottomY - 4 - (this.top + Theme.CONTROL_HEIGHT + 4), Theme.ROW_HEIGHT, tr("litematicaplus.tab.schematics"),
                 this::renderRow)
                 .describe(Entry::name)
                 .onSelect(this::select)
                 .onActivate(this::activate)
                 .empty(tr("litematicaplus.schematics.empty_title"), tr("litematicaplus.schematics.empty_hint")));
-        int buttonY = this.top + this.height - Theme.CONTROL_HEIGHT;
-        int half = (this.detailWidth - Theme.GAP) / 2;
-        int third = (this.detailWidth - Theme.GAP * 2) / 3;
-        int exportY = buttonY - Theme.CONTROL_HEIGHT - 4;
-        this.exportSponge = add(FlatButton.secondary(this.detailX, exportY, third,
-                tr("litematicaplus.schematics.export_sponge"), button -> export(SchematicExport.Format.SPONGE)));
-        this.exportStructure = add(FlatButton.secondary(this.detailX + third + Theme.GAP, exportY, third,
-                tr("litematicaplus.schematics.export_structure"), button -> export(SchematicExport.Format.STRUCTURE)));
-        this.exportBlueprint = add(FlatButton.secondary(this.detailX + (third + Theme.GAP) * 2, exportY,
-                this.detailWidth - (third + Theme.GAP) * 2, tr("litematicaplus.schematics.export_blueprint"),
-                button -> export(SchematicExport.Format.BLUEPRINT)));
-        this.exportBlueprint.setTooltip(Tooltip.create(tr(AxiomBridge.installed()
-                ? "litematicaplus.schematics.export_blueprint.tip_axiom" : "litematicaplus.schematics.export_blueprint.tip")));
-        int materialsY = exportY - Theme.CONTROL_HEIGHT - 4;
-        int materialsWidth = (this.detailWidth - Theme.GAP) / 2;
-        this.materialsButton = add(FlatButton.secondary(this.detailX, materialsY, materialsWidth,
-                tr("litematicaplus.schematics.materials"), button -> openMaterials()));
-        this.materialsButton.withHint(tr("litematicaplus.schematics.materials.tip"));
-        this.compareButton = add(FlatButton.secondary(this.detailX + materialsWidth + Theme.GAP, materialsY,
-                this.detailWidth - materialsWidth - Theme.GAP, tr("litematicaplus.schematics.compare"),
-                button -> openCompare()));
-        this.compareButton.withHint(tr("litematicaplus.schematics.compare.tip"));
-        int placeY = materialsY - Theme.CONTROL_HEIGHT - 4;
-        int deleteWidth = Math.max(half / 2, Math.min(half, this.font.width(tr("litematicaplus.schematics.delete_confirm")) + 12));
-        this.placeRowWidth = this.detailWidth - deleteWidth - Theme.GAP;
-        this.placeSavedButton = add(FlatButton.primary(this.detailX, placeY, this.placeRowWidth,
-                tr("litematicaplus.schematics.place_saved"), button -> placeSaved()));
-        this.placeButton = add(FlatButton.primary(this.detailX, placeY, this.placeRowWidth,
-                tr("litematicaplus.schematics.place"), button -> place()));
-        this.deleteButton = add(FlatButton.danger(this.detailX + this.detailWidth - deleteWidth, placeY, deleteWidth,
-                deleteLabel(), button -> delete()));
-        int quarter = (this.detailWidth - Theme.GAP * 3) / 4;
-        add(FlatButton.secondary(this.detailX, buttonY, quarter, tr("litematicaplus.schematics.open_folder"),
+        int libThird = (listWidth - Theme.GAP * 2) / 3;
+        add(FlatButton.secondary(this.left, bottomY, libThird, tr("litematicaplus.schematics.open_folder"),
                 button -> openFolder()));
-        add(FlatButton.secondary(this.detailX + quarter + Theme.GAP, buttonY, quarter,
+        add(FlatButton.secondary(this.left + libThird + Theme.GAP, bottomY, libThird,
                 tr("litematicaplus.schematics.refresh"), button -> {
                     PreviewService.retryFailed();
                     reload();
                 }));
-        add(FlatButton.secondary(this.detailX + (quarter + Theme.GAP) * 2, buttonY, quarter,
-                tr("litematicaplus.trash.open"), button -> this.minecraft.gui.setScreen(new TrashScreen(this.screen))))
+        add(FlatButton.secondary(this.left + (libThird + Theme.GAP) * 2, bottomY,
+                listWidth - (libThird + Theme.GAP) * 2, tr("litematicaplus.trash.open"),
+                button -> this.minecraft.gui.setScreen(new TrashScreen(this.screen))))
                 .withHint(tr("litematicaplus.trash.open.tip", SchematicTrash.KEEP_DAYS));
-        this.placeEditButton = add(FlatButton.secondary(this.detailX + (quarter + Theme.GAP) * 3, buttonY,
-                this.detailWidth - (quarter + Theme.GAP) * 3, tr("litematicaplus.schematics.edit_place"),
-                button -> openPlaceEditor()));
-        this.placeEditButton.withHint(tr("litematicaplus.schematics.edit_place.tip"));
+        int third = (this.detailWidth - Theme.GAP * 2) / 3;
+        int secondaryY = bottomY;
+        this.materialsButton = add(FlatButton.secondary(this.detailX, secondaryY, third,
+                tr("litematicaplus.schematics.materials"), button -> openMaterials()));
+        this.materialsButton.withHint(tr("litematicaplus.schematics.materials.tip"));
+        this.exportDrawerButton = add(FlatButton.secondary(this.detailX + third + Theme.GAP, secondaryY, third,
+                tr("litematicaplus.materials.export"), button -> toggleDrawer(Drawer.EXPORT))
+                .withState(() -> this.drawer == Drawer.EXPORT));
+        this.moreDrawerButton = add(FlatButton.secondary(this.detailX + (third + Theme.GAP) * 2, secondaryY,
+                this.detailWidth - (third + Theme.GAP) * 2, tr("litematicaplus.schematics.more_actions"),
+                button -> toggleDrawer(Drawer.MORE)).withState(() -> this.drawer == Drawer.MORE));
+        this.exportSponge = null;
+        this.exportStructure = null;
+        this.exportBlueprint = null;
+        this.compareButton = null;
+        this.placeEditButton = null;
+        this.deleteButton = null;
+        int placeY = secondaryY - Theme.CONTROL_HEIGHT - 4;
+        if (this.drawer == Drawer.EXPORT) {
+            int drawerY = placeY;
+            this.exportSponge = add(FlatButton.secondary(this.detailX, drawerY, third,
+                    tr("litematicaplus.schematics.export_sponge"), button -> export(SchematicExport.Format.SPONGE)));
+            this.exportStructure = add(FlatButton.secondary(this.detailX + third + Theme.GAP, drawerY, third,
+                    tr("litematicaplus.schematics.export_structure"), button -> export(SchematicExport.Format.STRUCTURE)));
+            this.exportBlueprint = add(FlatButton.secondary(this.detailX + (third + Theme.GAP) * 2, drawerY,
+                    this.detailWidth - (third + Theme.GAP) * 2, tr("litematicaplus.schematics.export_blueprint"),
+                    button -> export(SchematicExport.Format.BLUEPRINT)));
+            this.exportBlueprint.setTooltip(Tooltip.create(tr(AxiomBridge.installed()
+                    ? "litematicaplus.schematics.export_blueprint.tip_axiom" : "litematicaplus.schematics.export_blueprint.tip")));
+            placeY = drawerY - Theme.CONTROL_HEIGHT - 4;
+        } else if (this.drawer == Drawer.MORE) {
+            int drawerY = placeY;
+            this.compareButton = add(FlatButton.secondary(this.detailX, drawerY, third,
+                    tr("litematicaplus.schematics.compare"), button -> openCompare()));
+            this.compareButton.withHint(tr("litematicaplus.schematics.compare.tip"));
+            this.placeEditButton = add(FlatButton.secondary(this.detailX + third + Theme.GAP, drawerY, third,
+                    tr("litematicaplus.schematics.edit_place"), button -> openPlaceEditor()));
+            this.placeEditButton.withHint(tr("litematicaplus.schematics.edit_place.tip"));
+            this.deleteButton = add(FlatButton.danger(this.detailX + (third + Theme.GAP) * 2, drawerY,
+                    this.detailWidth - (third + Theme.GAP) * 2, deleteLabel(), button -> delete()));
+            placeY = drawerY - Theme.CONTROL_HEIGHT - 4;
+        }
+        this.placeRowWidth = this.detailWidth;
+        this.placeSavedButton = add(FlatButton.primary(this.detailX, placeY, this.placeRowWidth,
+                tr("litematicaplus.schematics.place_saved"), button -> placeSaved()));
+        this.placeButton = add(FlatButton.primary(this.detailX, placeY, this.placeRowWidth,
+                tr("litematicaplus.schematics.place"), button -> place()));
+        this.openFolderEntryButton = add(FlatButton.primary(this.detailX, placeY, this.placeRowWidth,
+                tr("litematicaplus.schematics.enter_folder"), button -> {
+                    if (this.selected != null && this.selected.directory()) {
+                        activate(this.selected);
+                    }
+                }));
         int panelHeight = panelHeight();
         this.previewSide = previews && !this.editingPlace ? Math.min(this.detailWidth - 16, panelHeight - 60) : 0;
         this.preview = null;
@@ -266,8 +296,15 @@ final class SchematicsView extends TabView {
         }
     }
 
+    private void toggleDrawer(Drawer target) {
+        this.drawer = this.drawer == target ? Drawer.NONE : target;
+        disarmDelete();
+        this.screen.refresh();
+    }
+
     private int panelHeight() {
-        return this.height - (Theme.CONTROL_HEIGHT + 4) * 4;
+        int rows = this.drawer == Drawer.NONE ? 2 : 3;
+        return this.height - (Theme.CONTROL_HEIGHT + 4) * rows;
     }
 
     private void openMaterials() {
@@ -285,14 +322,20 @@ final class SchematicsView extends TabView {
     }
 
     private void updateButtons() {
+        boolean folder = this.selected != null && this.selected.directory() && !this.editingPlace;
+        if (this.openFolderEntryButton != null) {
+            this.openFolderEntryButton.visible = folder;
+            this.openFolderEntryButton.active = folder;
+        }
         if (this.placeButton != null) {
             boolean placeable = this.selected != null && !this.selected.directory() && this.minecraft.player != null
                     && !this.editingPlace;
             EmbeddedPlacement saved = savedPlacement();
+            this.placeButton.visible = !folder;
             this.placeButton.active = placeable;
             this.placeSavedButton.active = placeable;
-            this.placeSavedButton.visible = saved != null;
-            if (saved != null) {
+            this.placeSavedButton.visible = !folder && saved != null;
+            if (saved != null && !folder) {
                 int savedWidth = (this.placeRowWidth - Theme.GAP) / 2;
                 this.placeSavedButton.setWidth(savedWidth);
                 this.placeSavedButton.withHint(savedTooltip(saved));
@@ -306,11 +349,19 @@ final class SchematicsView extends TabView {
             }
         }
         boolean file = this.selected != null && !this.selected.directory() && !this.exporting && !this.editingPlace;
+        if (this.exportDrawerButton != null) {
+            this.exportDrawerButton.active = file;
+        }
+        if (this.moreDrawerButton != null) {
+            this.moreDrawerButton.active = file;
+        }
         if (this.placeEditButton != null) {
             this.placeEditButton.active = file && this.metadata != null && !this.placeSaving && !shared(this.selected);
         }
         if (this.materialsButton != null) {
             this.materialsButton.active = file;
+        }
+        if (this.compareButton != null) {
             this.compareButton.active = file;
         }
         if (this.exportSponge != null) {
@@ -762,6 +813,10 @@ final class SchematicsView extends TabView {
     }
 
     private void select(Entry entry) {
+        if (entry != null && entry.parent()) {
+            activate(entry);
+            return;
+        }
         if (this.editingPlace && entry != this.selected) {
             this.editingPlace = false;
             this.screen.refresh();

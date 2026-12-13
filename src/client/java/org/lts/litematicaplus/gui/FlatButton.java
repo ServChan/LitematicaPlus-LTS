@@ -1,7 +1,9 @@
 package org.lts.litematicaplus.gui;
 
+import java.util.Locale;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -10,20 +12,17 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.InputWithModifiers;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 
 public final class FlatButton extends AbstractButton {
-    private static final Identifier BUTTON = Identifier.withDefaultNamespace("widget/button");
-    private static final Identifier BUTTON_DISABLED = Identifier.withDefaultNamespace("widget/button_disabled");
-    private static final Identifier BUTTON_HIGHLIGHTED = Identifier.withDefaultNamespace("widget/button_highlighted");
     public enum Style {
         PRIMARY,
         SECONDARY,
         DANGER,
         TAB,
-        TOGGLE
+        NAV_GROUP,
+        TOGGLE,
+        TASK
     }
 
     private final Consumer<FlatButton> action;
@@ -32,6 +31,7 @@ public final class FlatButton extends AbstractButton {
     private BooleanSupplier warning = () -> false;
     private boolean shiftHeld;
     private Component hint;
+    private Supplier<Component> detail = Component::empty;
     private final TextMemo label = new TextMemo();
     private final TextMemo fitted = new TextMemo();
 
@@ -50,8 +50,15 @@ public final class FlatButton extends AbstractButton {
 
     private void updateTooltip() {
         Component message = getMessage();
-        int reserved = this.style == Style.TOGGLE ? 40 : this.style == Style.TAB ? 34 : 8;
-        boolean clipped = Minecraft.getInstance().font.width(message) > getWidth() - reserved;
+        int reserved = switch (this.style) {
+            case TOGGLE -> 44;
+            case TAB -> 15;
+            default -> 8;
+        };
+        Font font = Minecraft.getInstance().font;
+        int labelWidth = this.style == Style.NAV_GROUP ? font.width(message.getString().toUpperCase(Locale.ROOT))
+                : font.width(message);
+        boolean clipped = labelWidth > getWidth() - reserved;
         if (this.hint != null) {
             setTooltip(Tooltip.create(clipped ? message.copy().append("\n").append(this.hint) : this.hint));
         } else {
@@ -92,6 +99,11 @@ public final class FlatButton extends AbstractButton {
         return this;
     }
 
+    FlatButton withDetail(Supplier<Component> supplier) {
+        this.detail = supplier;
+        return this;
+    }
+
     @Override
     public void onPress(InputWithModifiers input) {
         this.shiftHeld = input.hasShiftDown();
@@ -115,51 +127,107 @@ public final class FlatButton extends AbstractButton {
         switch (this.style) {
             case TAB -> {
                 if (on) {
-                    graphics.fill(x, y, x + width, y + height, this.active && isFocused() ? Theme.FOCUS : Theme.BORDER_STRONG);
-                    graphics.fill(x + 1, y + 1, x + width - 1, y + height - 1, 0xFF000000);
+                    graphics.fill(x, y, x + width, y + height, Theme.MENU_ACCENT_FILL);
+                    graphics.outline(x, y, width, height, isFocused() ? Theme.FOCUS : Theme.alpha(Theme.MENU_ACCENT, 0x99));
+                    graphics.fill(x, y, x + 2, y + height, Theme.MENU_ACCENT);
                 } else if (hovered) {
-                    graphics.fill(x, y, x + width, y + height, Theme.SURFACE_HOVER);
+                    graphics.fill(x, y, x + width, y + height, Theme.MENU_HOVER);
+                    if (isFocused()) {
+                        graphics.outline(x, y, width, height, Theme.FOCUS);
+                    }
                 }
                 int textX = x + 7;
                 graphics.text(font, fit(font, x + width - textX - 6), textX, textY,
-                        on || hovered ? Theme.TEXT_BRIGHT : Theme.TEXT, true);
+                        this.warning.getAsBoolean() ? Theme.WARNING : on ? Theme.TEXT_BRIGHT : Theme.TEXT, true);
+            }
+            case NAV_GROUP -> {
+                graphics.fill(x, y, x + width, y + height, hovered ? Theme.MENU_HOVER : Theme.MENU_CONTROL);
+                graphics.outline(x, y, width, height, isFocused() ? Theme.FOCUS
+                        : hovered ? Theme.MENU_ACCENT : Theme.MENU_BORDER);
+                Ui.clipped(graphics, font, label().toUpperCase(Locale.ROOT), x + 5, y + (height - 8) / 2, width - 10,
+                        this.warning.getAsBoolean() ? Theme.WARNING : hovered ? Theme.TEXT_BRIGHT : Theme.TEXT);
+            }
+            case TASK -> {
+                graphics.fill(x, y, x + width, y + height, hovered ? Theme.MENU_CONTROL : Theme.MENU_PANEL);
+                graphics.outline(x, y, width, height, isFocused() ? Theme.FOCUS
+                        : hovered ? Theme.MENU_ACCENT : Theme.MENU_BORDER);
+                if (hovered) {
+                    graphics.fill(x, y, x + 2, y + height, Theme.MENU_ACCENT);
+                }
+                if (height >= 30) {
+                    graphics.text(font, fit(font, width - 16), x + 8, y + 6, Theme.TEXT_BRIGHT, true);
+                    Ui.clipped(graphics, font, this.detail.get().getString(), x + 8, y + 18, width - 15, Theme.TEXT_DIM);
+                } else {
+                    graphics.text(font, fit(font, width - 16), x + 8, textY, Theme.TEXT_BRIGHT, true);
+                }
             }
             case TOGGLE -> {
-                int switchWidth = Math.min(44, Math.max(24, width - font.width(label()) - 14));
-                int switchX = x + width - switchWidth;
-                if (hovered) {
-                    graphics.fill(x, y, switchX - 2, y + height, Theme.alpha(0xFFFFFF, 0x14));
+                Component badge = Component.translatable(on ? "options.on" : "options.off");
+                int minSwitch = Math.max(30, font.width(badge) + 10);
+                int switchWidth = Math.min(44, Math.max(minSwitch, Math.min(44, width / 3)));
+                if (switchWidth > width - 20) {
+                    switchWidth = Math.max(22, width / 2);
                 }
-                graphics.text(font, fit(font, switchX - x - 10), x + 4, textY,
-                        !this.active ? Theme.TEXT_DISABLED : Theme.TEXT_BRIGHT, true);
-                graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite(hovered), switchX, y, switchWidth, height);
-                Component state = Component.translatable(on ? "options.on" : "options.off");
-                graphics.text(font, state, switchX + (switchWidth - font.width(state)) / 2, textY,
-                        this.active ? Theme.TEXT_BRIGHT : Theme.TEXT_DIM, true);
+                int switchX = x + width - switchWidth;
+                graphics.fill(x, y, switchX, y + height, hovered ? Theme.MENU_HOVER : Theme.MENU_PANEL);
+                graphics.outline(x, y, width, height, this.active && isFocused() ? Theme.FOCUS
+                        : hovered ? Theme.BORDER_STRONG : Theme.MENU_BORDER);
+                if (this.active && on) {
+                    graphics.fill(x + 1, y + 1, x + 3, y + height - 1, Theme.TOGGLE_ON_BORDER);
+                }
+                graphics.text(font, fit(font, switchX - x - 10), x + 6, textY,
+                        !this.active ? Theme.TEXT_DISABLED : on ? Theme.TEXT_BRIGHT : Theme.TEXT, false);
+                int badgeFill = !this.active ? Theme.MENU_PANEL
+                        : on ? Theme.TOGGLE_ON_BG : hovered ? Theme.MENU_CONTROL : Theme.TOGGLE_OFF_BG;
+                int badgeBorder = !this.active ? Theme.MENU_BORDER
+                        : on ? Theme.TOGGLE_ON_BORDER : hovered ? Theme.BORDER_STRONG : Theme.TOGGLE_OFF_BORDER;
+                graphics.fill(switchX, y, x + width, y + height, badgeFill);
+                graphics.outline(switchX, y, switchWidth, height, badgeBorder);
+                graphics.text(font, badge, switchX + (switchWidth - font.width(badge)) / 2, textY,
+                        !this.active ? Theme.TEXT_DISABLED : on ? Theme.SUCCESS : Theme.TEXT_DIM, on && this.active);
             }
             default -> {
                 boolean marked = on && this.style == Style.SECONDARY;
-                graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite(hovered || marked), x, y, width, height);
-                int color = !this.active ? Theme.TEXT_DIM
-                        : this.style == Style.DANGER ? Theme.DANGER
+                boolean primary = this.active && this.style == Style.PRIMARY;
+                boolean danger = this.active && this.style == Style.DANGER;
+                surface(graphics, x, y, width, height, hovered, primary, marked, danger);
+                int color = !this.active ? Theme.TEXT_DISABLED
+                        : primary ? Theme.MENU_ACCENT_INK : danger ? Theme.DANGER
                         : this.warning.getAsBoolean() ? Theme.WARNING : Theme.TEXT_BRIGHT;
                 centered(graphics, font, x, width, textY, color);
                 if (marked) {
-                    String shown = fit(font, width - 8);
-                    int lineX = x + (width - font.width(shown)) / 2;
-                    graphics.fill(lineX, textY + 9, lineX + font.width(shown), textY + 10, color);
+                    graphics.fill(x + 1, y + height - 2, x + width - 1, y + height - 1, Theme.MENU_ACCENT);
                 }
             }
         }
     }
 
-    private Identifier sprite(boolean highlighted) {
-        return !this.active ? BUTTON_DISABLED : highlighted ? BUTTON_HIGHLIGHTED : BUTTON;
+    static void drawNavGroup(GuiGraphicsExtractor graphics, Font font, String name, int x, int y, int width, int height,
+            boolean hovered, boolean warning) {
+        Ui.clipped(graphics, font, name.toUpperCase(Locale.ROOT), x + 4, y + (height - 8) / 2, width - 8,
+                warning ? Theme.WARNING : Theme.TEXT_DIM);
+        graphics.fill(x + 4, y + height - 1, x + width - 4, y + height, Theme.DIVIDER);
+    }
+
+    private void surface(GuiGraphicsExtractor graphics, int x, int y, int width, int height, boolean hovered,
+            boolean primary, boolean marked, boolean danger) {
+        int fill = !this.active ? Theme.MENU_PANEL
+                : primary ? hovered ? Theme.MENU_ACCENT_HOVER : Theme.MENU_ACCENT
+                : danger ? hovered ? Theme.DANGER_DARK : Theme.MENU_CONTROL
+                : marked ? hovered ? Theme.MENU_HOVER : Theme.MENU_ACCENT_FILL
+                : hovered ? Theme.MENU_HOVER : Theme.MENU_CONTROL;
+        int border = this.active && isFocused() ? Theme.FOCUS
+                : primary ? Theme.MENU_ACCENT_HOVER
+                : danger ? hovered ? Theme.DANGER : Theme.alpha(Theme.DANGER, 0x80)
+                : marked ? Theme.MENU_ACCENT
+                : hovered ? Theme.BORDER_STRONG : Theme.MENU_BORDER;
+        graphics.fill(x, y, x + width, y + height, fill);
+        graphics.outline(x, y, width, height, border);
     }
 
     private void centered(GuiGraphicsExtractor graphics, Font font, int x, int width, int y, int color) {
         String shown = fit(font, width - 8);
-        graphics.text(font, shown, x + (width - font.width(shown)) / 2, y, color, true);
+        graphics.text(font, shown, x + (width - font.width(shown)) / 2, y, color, color != Theme.MENU_ACCENT_INK);
     }
 
     private String label() {
@@ -180,6 +248,14 @@ public final class FlatButton extends AbstractButton {
     }
 
     @Override
+    public void setWidth(int width) {
+        super.setWidth(width);
+        if (this.style != null) {
+            updateTooltip();
+        }
+    }
+
+    @Override
     public void setMessage(Component message) {
         super.setMessage(message);
         if (this.style != null) {
@@ -193,6 +269,8 @@ public final class FlatButton extends AbstractButton {
         if (this.style == Style.TOGGLE) {
             output.add(NarratedElementType.HINT, Component.translatable(this.state.getAsBoolean()
                     ? "litematicaplus.state.on" : "litematicaplus.state.off"));
+        } else if (this.style == Style.TASK) {
+            output.add(NarratedElementType.HINT, this.detail.get());
         }
     }
 }

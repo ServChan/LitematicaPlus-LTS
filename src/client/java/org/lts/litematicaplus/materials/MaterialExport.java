@@ -6,14 +6,17 @@ import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.network.chat.Component;
 import org.lts.litematicaplus.mhud.HudExport;
@@ -114,30 +117,70 @@ public final class MaterialExport {
         Path first = directory().resolve(fileName(report.title(), now, format));
         return CompletableFuture.supplyAsync(() -> {
             try {
-                Path target = unique(first);
-                write(report, labels, format, target, context);
-                return target;
+                return writeUnique(first, target -> outputs(format, report, target),
+                        target -> write(report, labels, format, target, context));
             } catch (IOException exception) {
                 throw new UncheckedIOException(exception);
             }
         }, Workers.io());
     }
 
-    static Path unique(Path target) {
-        if (!java.nio.file.Files.exists(target)) {
-            return target;
-        }
-        String name = target.getFileName().toString();
+    static List<Path> outputs(Format format, MaterialReport report, Path target) {
+        return switch (format) {
+            case LITEMATICA -> List.of(target, HudExport.listSidecar(target));
+            case PNG -> HudExport.cardPaths(target, HudExport.pages(HudExport.lines(report).size()));
+            default -> List.of(target);
+        };
+    }
+
+    @FunctionalInterface
+    interface ExportWriter {
+        void write(Path target) throws IOException;
+    }
+
+    static Path writeUnique(Path first, Function<Path, List<Path>> outputs, ExportWriter writer) throws IOException {
+        Files.createDirectories(first.toAbsolutePath().getParent());
+        String name = first.getFileName().toString();
         int dot = name.lastIndexOf('.');
         String stem = dot < 0 ? name : name.substring(0, dot);
         String extension = dot < 0 ? "" : name.substring(dot);
-        for (int suffix = 2; suffix < 1000; suffix++) {
-            Path candidate = target.resolveSibling(stem + "-" + suffix + extension);
-            if (!java.nio.file.Files.exists(candidate)) {
-                return candidate;
+        for (int suffix = 1; suffix > 0; suffix++) {
+            Path target = suffix == 1 ? first : first.resolveSibling(stem + "-" + suffix + extension);
+            List<Path> reserved = new ArrayList<>();
+            try {
+                for (Path output : outputs.apply(target)) {
+                    Files.createFile(output);
+                    reserved.add(output);
+                }
+            } catch (FileAlreadyExistsException occupied) {
+                removeReserved(reserved, occupied);
+                if (occupied.getSuppressed().length > 0) {
+                    throw occupied;
+                }
+                continue;
+            } catch (IOException | RuntimeException failure) {
+                removeReserved(reserved, failure);
+                throw failure;
+            }
+            try {
+                writer.write(target);
+                return target;
+            } catch (IOException | RuntimeException failure) {
+                removeReserved(reserved, failure);
+                throw failure;
             }
         }
-        return target;
+        throw new IOException("No available export filename for " + first);
+    }
+
+    private static void removeReserved(List<Path> reserved, Exception failure) {
+        for (Path output : reserved) {
+            try {
+                Files.deleteIfExists(output);
+            } catch (IOException cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+        }
     }
 
     public static void write(MaterialReport report, Labels labels, Format format, Path target) throws IOException {
