@@ -237,14 +237,7 @@ public final class FlatButton extends AbstractButton {
 
     private String fit(Font font, int width) {
         String text = label();
-        return this.fitted.stale(text, width, 0L, 0L) ? this.fitted.set(shorten(font, text, width)) : this.fitted.text();
-    }
-
-    private static String shorten(Font font, String label, int width) {
-        if (font.width(label) <= width) {
-            return label;
-        }
-        return font.plainSubstrByWidth(label, Math.max(0, width - 6)) + "..";
+        return this.fitted.stale(text, width, 0L, 0L) ? this.fitted.set(Ui.fit(font, text, width)) : this.fitted.text();
     }
 
     @Override

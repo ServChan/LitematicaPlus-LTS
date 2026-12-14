@@ -801,7 +801,7 @@ final class SettingsView extends TabView {
             return;
         }
         int viewHeight = Math.max(1, this.viewportBottom - this.viewportTop);
-        int thumb = Math.max(18, (int) ((long) viewHeight * viewHeight / Math.max(1, this.totalHeight)));
+        int thumb = ListPanel.thumbHeight(viewHeight, this.maxScroll);
         double ratio = (mouseY - this.viewportTop - thumb / 2.0) / Math.max(1.0, viewHeight - thumb);
         int next = (int) Math.round(Math.max(0.0, Math.min(1.0, ratio)) * this.maxScroll);
         if (next != this.scroll) {
@@ -1073,7 +1073,7 @@ final class SettingsView extends TabView {
             int viewHeight = Math.max(1, this.viewportBottom - this.viewportTop);
             int trackX = this.left + this.width - SCROLLBAR_WIDTH;
             graphics.fill(trackX, this.viewportTop, trackX + SCROLLBAR_WIDTH, this.viewportBottom, Theme.TRACK);
-            int thumb = Math.max(18, (int) ((long) viewHeight * viewHeight / Math.max(1, this.totalHeight)));
+            int thumb = ListPanel.thumbHeight(viewHeight, this.maxScroll);
             int thumbY = this.viewportTop + Math.round((float) this.scroll / this.maxScroll * (viewHeight - thumb));
             boolean hot = this.draggingBar || overScrollbar(mouseX, mouseY);
             graphics.fill(trackX + 1, thumbY, trackX + SCROLLBAR_WIDTH - 1, thumbY + thumb,

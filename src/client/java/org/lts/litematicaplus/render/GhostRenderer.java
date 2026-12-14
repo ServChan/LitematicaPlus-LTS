@@ -11,6 +11,7 @@ import com.mojang.renderpearl.api.pipeline.IndexType;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -71,17 +72,41 @@ public final class GhostRenderer {
     private static boolean viewAnywhere;
     private static boolean viewHideOverLod;
     private static Object viewSodium = UNRESOLVED;
-    private static boolean drawFailed;
-    private static int drawRetries;
-    private static Object drawFailedLevel;
-    private static Object drawFailedModels;
+    private static final Retry DRAW = new Retry();
+    private static final Retry SUBMIT = new Retry();
     private static int lastDrawn;
     private static int lastHidden;
     private static int lastDepth;
-    private static boolean submitFailed;
-    private static int submitRetries;
-    private static Object submitFailedLevel;
-    private static Object submitFailedModels;
+
+    // Do not retain a disconnected level or a superseded resource pack while rendering is suspended.
+    static final class Retry {
+        private WeakReference<Object> level;
+        private WeakReference<Object> models;
+        private int attempts;
+
+        boolean failed() {
+            return this.level != null;
+        }
+
+        void suspend(Object level, Object models) {
+            this.level = new WeakReference<>(level);
+            this.models = new WeakReference<>(models);
+        }
+
+        boolean retry(Object level, Object models) {
+            if (!failed() || this.attempts >= MAX_RETRIES || this.level.refersTo(level) && this.models.refersTo(models)) {
+                return false;
+            }
+            this.level = null;
+            this.models = null;
+            this.attempts++;
+            return true;
+        }
+
+        void succeeded() {
+            this.attempts = 0;
+        }
+    }
 
     private record SpecialSlot(SectionSlot slot, BlockState[] palette, PlacementVolume volume) {
     }
@@ -107,28 +132,23 @@ public final class GhostRenderer {
     }
 
     public static boolean failed() {
-        return drawFailed || submitFailed;
+        return DRAW.failed() || SUBMIT.failed();
     }
 
     public static void register() {
         LevelRenderEvents.COLLECT_SUBMITS.register(GhostRenderer::collectSubmits);
     }
 
-    private static boolean contextChanged(Minecraft minecraft, Object failedLevel, Object failedModels) {
-        return minecraft.level != failedLevel || minecraft.getModelManager().getBlockStateModelSet() != failedModels;
-    }
-
     public static void renderAfterLevel(CameraRenderState camera) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (drawFailed && drawRetries < MAX_RETRIES && contextChanged(minecraft, drawFailedLevel, drawFailedModels)) {
-            drawFailed = false;
-            drawRetries++;
+        lastDrawn = lastHidden = lastDepth = 0;
+        if (DRAW.failed() && DRAW.retry(minecraft.level, minecraft.getModelManager().getBlockStateModelSet())) {
             LitematicaPlusClient.LOGGER.warn("Retrying schematic rendering after a world or resource change ({} of {})",
-                    drawRetries, MAX_RETRIES);
+                    DRAW.attempts, MAX_RETRIES);
         }
         ExternalMap.beginFrame();
         try {
-            if (drawFailed) {
+            if (DRAW.failed()) {
                 try {
                     GhostEngine.get().frame(minecraft, ExternalMap.focus(camera.pos));
                 } catch (RuntimeException | LinkageError exception) {
@@ -139,9 +159,7 @@ public final class GhostRenderer {
             try {
                 draw(camera);
             } catch (RuntimeException | LinkageError exception) {
-                drawFailed = true;
-                drawFailedLevel = minecraft.level;
-                drawFailedModels = minecraft.getModelManager().getBlockStateModelSet();
+                DRAW.suspend(minecraft.level, minecraft.getModelManager().getBlockStateModelSet());
                 LitematicaPlusClient.LOGGER.error("Could not render schematics; rendering is off until the world or resources change",
                         exception);
             }
@@ -313,6 +331,7 @@ public final class GhostRenderer {
                 BoxRenderer.draw(pass, modelView, dynamic, quadBuffer, quadType, lineBuffer, lineType);
             }
         }
+        DRAW.succeeded();
     }
 
     private static void drawRuns(RenderPass pass, List<SectionSlot> slots, Function<SectionSlot, MeshArena.Slice> mesh,
@@ -372,14 +391,11 @@ public final class GhostRenderer {
 
     private static void collectSubmits(LevelRenderContext context) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (submitFailed && submitRetries < MAX_RETRIES
-                && contextChanged(minecraft, submitFailedLevel, submitFailedModels)) {
-            submitFailed = false;
-            submitRetries++;
+        if (SUBMIT.failed() && SUBMIT.retry(minecraft.level, minecraft.getModelManager().getBlockStateModelSet())) {
             LitematicaPlusClient.LOGGER.warn("Retrying schematic block entity rendering after a world or resource change ({} of {})",
-                    submitRetries, MAX_RETRIES);
+                    SUBMIT.attempts, MAX_RETRIES);
         }
-        if (submitFailed) {
+        if (SUBMIT.failed()) {
             return;
         }
         LitematicaPlusConfig config = LitematicaPlusConfig.current();
@@ -394,9 +410,7 @@ public final class GhostRenderer {
         try {
             submitSpecials(context, engine, config, minecraft);
         } catch (RuntimeException | LinkageError exception) {
-            submitFailed = true;
-            submitFailedLevel = minecraft.level;
-            submitFailedModels = minecraft.getModelManager().getBlockStateModelSet();
+            SUBMIT.suspend(minecraft.level, minecraft.getModelManager().getBlockStateModelSet());
             LitematicaPlusClient.LOGGER.error("Could not render schematic block entities; they are off until the world or resources change",
                     exception);
         } finally {
@@ -471,16 +485,23 @@ public final class GhostRenderer {
                 int z = slot.originZ + (index >> 4 & 15);
                 Object argument = SpecialArguments.get(special.volume(), x, y, z, state, entry.renderer());
                 poseStack.pushPose();
-                poseStack.translate(x - cameraPos.x, y - cameraPos.y, z - cameraPos.z);
-                if (entry.transform() != null) {
-                    poseStack.mulPose(entry.transform());
+                try {
+                    poseStack.translate(x - cameraPos.x, y - cameraPos.y, z - cameraPos.z);
+                    if (entry.transform() != null) {
+                        poseStack.mulPose(entry.transform());
+                    }
+                    submit(entry.renderer(), argument, poseStack, collector);
+                } finally {
+                    poseStack.popPose();
                 }
-                submit(entry.renderer(), argument, poseStack, collector);
-                poseStack.popPose();
                 if (--budget <= 0) {
+                    SUBMIT.succeeded();
                     return;
                 }
             }
+        }
+        if (budget < MAX_SPECIALS_PER_FRAME) {
+            SUBMIT.succeeded();
         }
     }
 }
