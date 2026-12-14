@@ -17,6 +17,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.loader.api.FabricLoader;
 import org.lts.litematicaplus.util.AtomicFilePersistence;
+import org.lts.litematicaplus.util.JsonSchema;
 import org.lts.litematicaplus.util.Workers;
 
 public final class SessionStore {
@@ -148,6 +149,10 @@ public final class SessionStore {
         }
         FileData recovered = read(this.backup);
         if (recovered != null) {
+            if (recovered.schemaVersion > SCHEMA_VERSION) {
+                accept(recovered);
+                return;
+            }
             try {
                 AtomicFilePersistence.restoreBackup(this.path, this.backup);
             } catch (IOException exception) {
@@ -286,16 +291,17 @@ public final class SessionStore {
                 return null;
             }
             JsonElement scopes = root.get("scopes");
-            if (scopes == null || !scopes.isJsonObject()) {
-                JsonElement version = root.get("schemaVersion");
-                if (version != null && version.isJsonPrimitive() && version.getAsInt() > SCHEMA_VERSION) {
-                    FileData future = new FileData();
-                    future.schemaVersion = version.getAsInt();
-                    return future;
-                }
-                return null;
+            if (!JsonSchema.newer(root, "schemaVersion", SCHEMA_VERSION)) {
+                return scopes != null && scopes.isJsonObject() ? GSON.fromJson(root, FileData.class) : null;
             }
-            return GSON.fromJson(root, FileData.class);
+            FileData future;
+            try {
+                future = GSON.fromJson(root, FileData.class);
+            } catch (RuntimeException incompatibleFields) {
+                future = new FileData();
+            }
+            future.schemaVersion = Math.max(SCHEMA_VERSION + 1, future.schemaVersion);
+            return future;
         } catch (IOException | RuntimeException exception) {
             LitematicaPlusClient.LOGGER.warn("Could not read session file {}", file, exception);
             return null;

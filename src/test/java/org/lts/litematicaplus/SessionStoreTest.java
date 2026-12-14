@@ -179,4 +179,21 @@ class SessionStoreTest {
         assertEquals("ALL", data.layer.mode);
         assertFalse(store.readOnly());
     }
+
+    @Test
+    void futurePlacementFormatCannotBeReplacedByOldBackup(@TempDir Path directory) throws IOException {
+        Path file = directory.resolve("session.json");
+        Path backup = directory.resolve("session.json.bak");
+        String future = "{\"schemaVersion\":2,\"scopes\":{\"world\":{\"placements\":{\"different\":true}}}}";
+        new SessionStore(backup).saveBlocking("world", sample());
+        String previous = Files.readString(backup);
+        Files.writeString(file, future);
+        SessionStore reopened = new SessionStore(file);
+        reopened.load();
+        assertTrue(reopened.readOnly());
+        reopened.saveBlocking("world", sample());
+        assertEquals(future, Files.readString(file));
+        assertEquals(previous, Files.readString(backup));
+        assertFalse(Files.exists(directory.resolve("session.json.corrupt")));
+    }
 }

@@ -51,4 +51,18 @@ class ConfigReadOnlyTest {
         assertFalse(Files.exists(path));
         assertEquals(raw, Files.readString(backup));
     }
+
+    @Test
+    void incompatibleFutureFieldsCannotTriggerBackupRecovery(@TempDir Path directory) throws Exception {
+        Path path = directory.resolve("litematicaplus.json");
+        Path backup = directory.resolve("litematicaplus.json.bak");
+        String future = "{\"configVersion\":999,\"renderDistance\":{\"blocks\":500}}";
+        String previous = "{\"configVersion\":6,\"renderDistance\":400}";
+        Files.writeString(path, future);
+        Files.writeString(backup, previous);
+        assertFalse(LitematicaPlusConfig.loadPersistent(path).writable());
+        assertEquals(future, Files.readString(path));
+        assertEquals(previous, Files.readString(backup));
+        assertFalse(Files.exists(directory.resolve("litematicaplus.json.corrupt")));
+    }
 }

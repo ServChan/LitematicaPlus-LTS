@@ -2,6 +2,8 @@ package org.lts.litematicaplus;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
@@ -20,6 +22,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.loader.api.FabricLoader;
 import org.lts.litematicaplus.util.AtomicFilePersistence;
+import org.lts.litematicaplus.util.JsonSchema;
 import org.lts.litematicaplus.util.Workers;
 import org.lts.litematicaplus.verify.MismatchType;
 
@@ -515,7 +518,18 @@ public final class LitematicaPlusConfig {
             return null;
         }
         try (Reader reader = Files.newBufferedReader(path)) {
-            return GSON.fromJson(reader, LitematicaPlusConfig.class);
+            JsonObject root = JsonParser.parseReader(reader).getAsJsonObject();
+            if (!JsonSchema.newer(root, "configVersion", CURRENT_CONFIG_VERSION)) {
+                return GSON.fromJson(root, LitematicaPlusConfig.class);
+            }
+            LitematicaPlusConfig future;
+            try {
+                future = GSON.fromJson(root, LitematicaPlusConfig.class);
+            } catch (RuntimeException incompatibleFields) {
+                future = defaults();
+            }
+            future.configVersion = Math.max(CURRENT_CONFIG_VERSION + 1, future.configVersion);
+            return future;
         } catch (IOException | RuntimeException exception) {
             LitematicaPlusClient.LOGGER.warn("Could not read config {}", path, exception);
             return null;
