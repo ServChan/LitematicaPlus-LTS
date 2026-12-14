@@ -237,7 +237,7 @@ public final class GhostRenderer {
         boolean onMap = ExternalMap.active();
         boolean anywhere = GhostEngine.ghostsAnywhere();
         engine.frame(minecraft, focus);
-        if (!config.renderEnabled || minecraft.player == null || minecraft.level == null || ExternalMap.hidden()) {
+        if (!config.renderEnabled || minecraft.player == null || !engine.currentWorld(minecraft) || ExternalMap.hidden()) {
             return;
         }
         Vec3 cameraPos = camera.pos;
@@ -403,7 +403,7 @@ public final class GhostRenderer {
             return;
         }
         GhostEngine engine = GhostEngine.get();
-        if (engine.runtimes().isEmpty()) {
+        if (!engine.currentWorld(minecraft) || engine.runtimes().isEmpty()) {
             return;
         }
         ExternalMap.beginFrame();

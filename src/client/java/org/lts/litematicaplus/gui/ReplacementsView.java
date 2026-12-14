@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Predicate;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
@@ -17,6 +18,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CopperChestBlock;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import org.lts.litematicaplus.LitematicaPlusConfig;
@@ -76,6 +78,16 @@ final class ReplacementsView extends TabView {
             }
         }
         return null;
+    }
+
+    static Predicate<Block> compatibleTargets(Block original) {
+        if (!original.defaultBlockState().hasBlockEntity()) {
+            // A plain source cannot carry container data. A newly placed chest starts empty.
+            return target -> !target.defaultBlockState().hasBlockEntity()
+                    || target == Blocks.CHEST || target instanceof CopperChestBlock;
+        }
+        BlockEntityType<?> type = entityType(original);
+        return target -> type != null && target.defaultBlockState().hasBlockEntity() && type.isValid(target.defaultBlockState());
     }
 
     private static Choice choice(Block block) {
@@ -203,14 +215,14 @@ final class ReplacementsView extends TabView {
         }
         String needle = query.strip().toLowerCase(Locale.ROOT);
         StateComparator comparator = StateComparator.get();
-        BlockEntityType<?> sourceType = entityType(source);
+        Predicate<Block> compatible = compatibleTargets(source);
         List<Candidate> similar = new ArrayList<>();
         List<Candidate> rest = new ArrayList<>();
         for (Choice choice : catalogue()) {
-            if (choice.block() == source || !needle.isEmpty() && !choice.search().contains(needle)) {
+            if (choice.block() == source || !needle.isEmpty() && !SettingsView.matches(choice.search(), needle)) {
                 continue;
             }
-            if (entityType(choice.block()) != sourceType) {
+            if (!compatible.test(choice.block())) {
                 continue;
             }
             if (comparator.sameGroup(source, choice.block())) {
@@ -227,6 +239,8 @@ final class ReplacementsView extends TabView {
         rows.addAll(rest);
         this.candidates.empty(tr("litematicaplus.replace.nothing_found"), tr("litematicaplus.replace.nothing_found_hint"));
         this.candidates.setItems(rows);
+        this.candidates.select(-1);
+        this.candidates.setScroll(0);
     }
 
     private void apply(SchematicPlacement placement, Candidate row) {
@@ -274,7 +288,10 @@ final class ReplacementsView extends TabView {
         String tag = placement.replacements().get(source) == block ? tr("litematicaplus.replace.current").getString()
                 : row.similar() ? tr("litematicaplus.replace.similar").getString() : "";
         int tagWidth = tag.isEmpty() ? 0 : rowFont.width(tag) + 8;
-        if (!tag.isEmpty()) {
+        if (rowWidth - 32 - tagWidth < 54) {
+            tagWidth = 0;
+        }
+        if (tagWidth > 0) {
             Ui.right(graphics, rowFont, tag, right, textY, placement.replacements().get(source) == block ? Theme.SUCCESS
                     : Theme.TEXT_DIM);
         }
@@ -290,7 +307,8 @@ final class ReplacementsView extends TabView {
         }
         int half = (this.width - Theme.GAP) / 2;
         int headerY = this.top + Theme.CONTROL_HEIGHT + 5;
-        graphics.text(this.font, tr("litematicaplus.replace.sources"), this.left + 2, headerY, Theme.ACCENT, false);
+        Ui.clipped(graphics, this.font, tr("litematicaplus.replace.sources").getString(),
+                this.left + 2, headerY, half - 4, Theme.ACCENT);
         Ui.clipped(graphics, this.font, source == null ? tr("litematicaplus.replace.candidates").getString()
                 : tr("litematicaplus.replace.candidates_for", source.getName()).getString(),
                 this.left + half + Theme.GAP + 2, headerY, this.width - half - Theme.GAP - 4, Theme.ACCENT);

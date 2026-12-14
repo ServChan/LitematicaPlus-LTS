@@ -30,7 +30,10 @@ import net.minecraft.world.level.CardinalLighting;
 import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.AbstractChestBlock;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -119,6 +122,13 @@ public final class PreviewBuilder {
                             if (!fluid.isEmpty()) {
                                 addFluid(builder, world, cursor, fluid);
                             }
+                            if (isChest(state)) {
+                                if (builder.quads() + 24 > MODEL_QUAD_LIMIT) {
+                                    return null;
+                                }
+                                addChest(builder, cursor, state);
+                                continue;
+                            }
                             RenderShape shape = state.getRenderShape();
                             if (shape == RenderShape.MODEL) {
                                 int quadsBefore = builder.quads();
@@ -181,7 +191,7 @@ public final class PreviewBuilder {
                         int worldY = region.minY() + y;
                         int worldZ = region.minZ() + z;
                         int rgb = color(state);
-                        boolean fluid = !state.getFluidState().isEmpty() && !state.canOcclude();
+                        boolean fluid = !state.getFluidState().isEmpty() && !state.canOcclude() && !isChest(state);
                         for (int face = 0; face < 6; face++) {
                             Direction direction = FACES[face];
                             cursor.set(worldX + direction.getStepX() * stride, worldY + direction.getStepY() * stride,
@@ -260,6 +270,34 @@ public final class PreviewBuilder {
             }
             builder.cubeFace(face, pos.getX(), pos.getY(), pos.getZ(), size, rgb, -1, false, 0xFF);
         }
+    }
+
+    static boolean isChest(BlockState state) {
+        return state.getBlock() instanceof AbstractChestBlock<?> && state.hasProperty(ChestBlock.FACING);
+    }
+
+    // Entity renderers run on the client thread. Use a lightweight, directional silhouette on the preview worker.
+    static void addChest(PreviewModel.Builder builder, BlockPos pos, BlockState state) {
+        Direction front = state.getValue(ChestBlock.FACING);
+        Direction join = state.hasProperty(ChestBlock.TYPE) && state.getValue(ChestBlock.TYPE) != ChestType.SINGLE
+                ? ChestBlock.getConnectedDirection(state) : null;
+        float unit = 1.0F / 16;
+        float x = pos.getX() + (join == Direction.WEST ? 0 : unit);
+        float y = pos.getY();
+        float z = pos.getZ() + (join == Direction.NORTH ? 0 : unit);
+        float w = (join != null && join.getAxis() == Direction.Axis.X ? 15 : 14) * unit;
+        float d = (join != null && join.getAxis() == Direction.Axis.Z ? 15 : 14) * unit;
+        int rgb = color(state);
+        builder.box(x, y, z, w, 9 * unit, d, rgb);
+        builder.box(x, y + 9 * unit, z, w, unit, d, (rgb & 0xFEFEFE) >>> 1);
+        builder.box(x, y + 10 * unit, z, w, 4 * unit, d, rgb);
+        float latchX = pos.getX() + 7 * unit + front.getStepX() * 7 * unit;
+        float latchZ = pos.getZ() + 7 * unit + front.getStepZ() * 7 * unit;
+        if (join != null) {
+            latchX += join.getStepX() * 7 * unit;
+            latchZ += join.getStepZ() * 7 * unit;
+        }
+        builder.box(latchX, y + 8 * unit, latchZ, 2 * unit, 4 * unit, 2 * unit, 0xE2D9B6);
     }
 
     static int color(BlockState state) {

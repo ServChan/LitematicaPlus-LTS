@@ -132,12 +132,23 @@ public final class PreviewModel {
 
         public void cubeFace(int face, float x, float y, float z, float size, int rgb, int texture, boolean isTranslucent,
                 int alpha) {
+            boxFace(face, x, y, z, size, size, size, rgb, texture, isTranslucent, alpha);
+        }
+
+        void box(float x, float y, float z, float w, float h, float d, int rgb) {
+            for (int face = 0; face < 6; face++) {
+                boxFace(face, x, y, z, w, h, d, rgb, -1, false, 0xFF);
+            }
+        }
+
+        private void boxFace(int face, float x, float y, float z, float w, float h, float d, int rgb,
+                int texture, boolean isTranslucent, int alpha) {
             float[] xyz = this.faceXyz;
             float[][] corners = CUBE[face];
             for (int i = 0; i < 4; i++) {
-                xyz[i * 3] = x + corners[i][0] * size;
-                xyz[i * 3 + 1] = y + corners[i][1] * size;
-                xyz[i * 3 + 2] = z + corners[i][2] * size;
+                xyz[i * 3] = x + corners[i][0] * w;
+                xyz[i * 3 + 1] = y + corners[i][1] * h;
+                xyz[i * 3 + 2] = z + corners[i][2] * d;
             }
             int shaded = shade(rgb, CUBE_SHADE[face], alpha);
             int[] argb = this.faceArgb;
