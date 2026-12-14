@@ -183,7 +183,8 @@ public final class FlatButton extends AbstractButton {
                         : on ? Theme.TOGGLE_ON_BORDER : hovered ? Theme.BORDER_STRONG : Theme.TOGGLE_OFF_BORDER;
                 graphics.fill(switchX, y, x + width, y + height, badgeFill);
                 graphics.outline(switchX, y, switchWidth, height, badgeBorder);
-                graphics.text(font, badge, switchX + (switchWidth - font.width(badge)) / 2, textY,
+                String badgeText = font.width(badge) + 2 <= switchWidth ? badge.getString() : on ? "+" : "-";
+                graphics.text(font, badgeText, switchX + (switchWidth - font.width(badgeText)) / 2, textY,
                         !this.active ? Theme.TEXT_DISABLED : on ? Theme.SUCCESS : Theme.TEXT_DIM, on && this.active);
             }
             default -> {
@@ -226,7 +227,7 @@ public final class FlatButton extends AbstractButton {
     }
 
     private void centered(GuiGraphicsExtractor graphics, Font font, int x, int width, int y, int color) {
-        String shown = fit(font, width - 8);
+        String shown = fit(font, width - (width <= 16 ? 2 : 8));
         graphics.text(font, shown, x + (width - font.width(shown)) / 2, y, color, color != Theme.MENU_ACCENT_INK);
     }
 

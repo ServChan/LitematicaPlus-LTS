@@ -333,6 +333,8 @@
   "litematicaplus.area.corner_second": "CORNER 2",
   "litematicaplus.area.here": "Here",
   "litematicaplus.area.here.help": "Put this corner where you stand.",
+  "litematicaplus.area.nudge": "Corner %1$s, %2$s: adjust by 1. Hold Shift for 16.",
+  "litematicaplus.area.coverage": "Boxes: %1$s/%2$s. %3$s",
   "litematicaplus.area.save_label": "SAVE AS SCHEMATIC",
   "litematicaplus.area.place_label": "PLACEMENT SAVED IN THE FILE",
   "litematicaplus.area.place_embed": "Save spot",

@@ -333,6 +333,8 @@
   "litematicaplus.area.corner_second": "УГОЛ 2",
   "litematicaplus.area.here": "Здесь",
   "litematicaplus.area.here.help": "Поставить этот угол туда, где вы стоите.",
+  "litematicaplus.area.nudge": "Угол %1$s, %2$s: шаг 1 блок. С Shift шаг 16 блоков.",
+  "litematicaplus.area.coverage": "Областей: %1$s из %2$s. %3$s",
   "litematicaplus.area.save_label": "СОХРАНИТЬ КАК СХЕМУ",
   "litematicaplus.area.place_label": "МЕСТО РАЗМЕЩЕНИЯ В ФАЙЛЕ",
   "litematicaplus.area.place_embed": "Записать место",
