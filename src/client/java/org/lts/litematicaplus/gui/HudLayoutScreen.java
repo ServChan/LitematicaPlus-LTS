@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import java.util.function.BiConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -32,6 +33,7 @@ public final class HudLayoutScreen extends Screen {
     private static final int PLACEHOLDER_HEIGHT = 52;
     private static final int SNAP = 6;
     private static final int TOOLBAR_WIDTH = 236;
+    private static final int TOOLBAR_HEIGHT = 24 + (Theme.CONTROL_HEIGHT + 4) * 3 + 12;
 
     private final Screen parent;
     private final BiConsumer<Float, Float> apply;
@@ -60,7 +62,7 @@ public final class HudLayoutScreen extends Screen {
     @Override
     protected void init() {
         int left = (this.width - TOOLBAR_WIDTH) / 2;
-        this.toolbarTop = this.height / 2 - 30;
+        this.toolbarTop = toolbarY(this.height, panelTop(), this.panelHeight);
         int half = (TOOLBAR_WIDTH - Theme.GAP) / 2;
         int y = this.toolbarTop + 24;
         corner(left, y, half, "top_left", 0.0F, 0.0F);
@@ -96,6 +98,27 @@ public final class HudLayoutScreen extends Screen {
         int x = panelLeft();
         int y = panelTop();
         return mouseX >= x && mouseX < x + this.panel.width() && mouseY >= y && mouseY < y + this.panelHeight;
+    }
+
+    static int toolbarY(int height, int panelY, int panelHeight) {
+        int centered = (height - TOOLBAR_HEIGHT) / 2;
+        if (panelY + panelHeight + 2 <= centered || panelY - 2 >= centered + TOOLBAR_HEIGHT) {
+            return centered + 8;
+        }
+        // Keep the larger free edge available to the controls, even in a 240 px viewport.
+        return panelY * 2 + panelHeight < height ? height - TOOLBAR_HEIGHT + 6 : 10;
+    }
+
+    private void moveToolbar() {
+        int next = toolbarY(this.height, panelTop(), this.panelHeight);
+        if (next != this.toolbarTop) {
+            for (var child : children()) {
+                if (child instanceof AbstractWidget button) {
+                    button.setY(button.getY() + next - this.toolbarTop);
+                }
+            }
+            this.toolbarTop = next;
+        }
     }
 
     private static float fraction(double position, int room) {
@@ -185,10 +208,6 @@ public final class HudLayoutScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        int left = (this.width - TOOLBAR_WIDTH) / 2;
-        Ui.panel(graphics, left - 8, this.toolbarTop - 8, TOOLBAR_WIDTH + 16, 24 + (Theme.CONTROL_HEIGHT + 4) * 3 + 12);
-        Ui.wrapped(graphics, this.font, Component.translatable("litematicaplus.hud_layout.hint"), left, this.toolbarTop,
-                TOOLBAR_WIDTH, 2, Theme.TEXT, mouseX, mouseY);
         int drawn = this.panel.render(graphics, this.fractionX, this.fractionY);
         if (drawn <= 0) {
             this.panelHeight = PLACEHOLDER_HEIGHT;
@@ -206,6 +225,13 @@ public final class HudLayoutScreen extends Screen {
         int y = panelTop();
         boolean hot = this.dragging || overPanel(mouseX, mouseY);
         graphics.outline(x - 1, y - 1, this.panel.width() + 2, this.panelHeight + 2, hot ? Theme.FOCUS : Theme.ACCENT_DARK);
+        moveToolbar();
+        int left = (this.width - TOOLBAR_WIDTH) / 2;
+        graphics.fill(left - 8, this.toolbarTop - 8, left + TOOLBAR_WIDTH + 8, this.toolbarTop - 8 + TOOLBAR_HEIGHT,
+                Theme.MENU_PANEL);
+        graphics.outline(left - 8, this.toolbarTop - 8, TOOLBAR_WIDTH + 16, TOOLBAR_HEIGHT, Theme.BORDER);
+        Ui.wrapped(graphics, this.font, Component.translatable("litematicaplus.hud_layout.hint"), left, this.toolbarTop,
+                TOOLBAR_WIDTH, 2, Theme.TEXT, mouseX, mouseY);
         super.extractRenderState(graphics, mouseX, mouseY, delta);
     }
 

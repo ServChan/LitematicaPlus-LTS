@@ -2,12 +2,15 @@ package org.lts.litematicaplus.hud;
 
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.core.Direction;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
@@ -94,6 +97,49 @@ public final class InfoHud {
         return stack;
     }
 
+    public static String orientation(BlockState state) {
+        for (var property : state.getProperties()) {
+            Object value = state.getValue(property);
+            if (value instanceof Direction facing && property.getName().equals("facing")) {
+                String axis = facing.getAxis().getName().toUpperCase(Locale.ROOT);
+                return axis + (facing.getAxisDirection() == Direction.AxisDirection.POSITIVE ? "+" : "-");
+            }
+            if (value instanceof Direction.Axis axis && property.getName().equals("axis")) {
+                return axis.getName().toUpperCase(Locale.ROOT);
+            }
+        }
+        return "";
+    }
+
+    private static Component targetLabel(BlockState state) {
+        String direction = orientation(state);
+        Component block = state.getBlock().getName();
+        return direction.isEmpty() ? block : Component.literal("[" + direction + "] ").append(block);
+    }
+
+    public static Set<Item> hiddenMaterials(PlacementRuntime runtime) {
+        if (runtime == null || runtime.volume() == null) {
+            return Set.of();
+        }
+        // Only a manual choice hides a HUD row. Inventory-based culling must never hide real shortages.
+        return hiddenMaterials(runtime.volume().palette(), GhostEngine.get().hiddenBlocks());
+    }
+
+    static Set<Item> hiddenMaterials(BlockState[] palette, Set<Block> hiddenBlocks) {
+        if (hiddenBlocks.isEmpty()) {
+            return Set.of();
+        }
+        Set<Item> hidden = new HashSet<>();
+        Set<Item> visible = new HashSet<>();
+        for (BlockState state : palette) {
+            Set<Item> materials = hiddenBlocks.contains(state.getBlock()) ? hidden : visible;
+            MaterialList.requirements(state, (item, count) -> materials.add(item));
+        }
+        // Different blocks (e.g. torches and wall torches) can require the same item.
+        hidden.removeAll(visible);
+        return hidden;
+    }
+
     private static boolean visible(Minecraft minecraft, LitematicaPlusConfig config) {
         return config.hudEnabled && minecraft.player != null && minecraft.level != null && minecraft.gui.screen() == null
                 && !minecraft.gui.hud.isHidden() && !minecraft.gui.hud.getDebugOverlay().showDebugScreen();
@@ -106,7 +152,7 @@ public final class InfoHud {
             if (config.hudEnabled && config.renderEnabled && minecraft.gui.screen() == null) {
                 GhostRaycast.Hit hit = EasyPlace.findTarget(minecraft);
                 if (hit != null) {
-                    target = Component.translatable("litematicaplus.hud.target", hit.state().getBlock().getName());
+                    target = Component.translatable("litematicaplus.hud.target", targetLabel(hit.state()));
                 }
                 if (config.entityPlacement) {
                     Component entity = EntityAssist.describe(minecraft);
@@ -135,13 +181,14 @@ public final class InfoHud {
         }
         PlacementRuntime runtime = GhostEngine.get().runtime(placement.id());
         List<MaterialList.Entry> all = MaterialList.compute(runtime, minecraft.player.getInventory(), MaterialList.Sort.MISSING);
+        Set<Item> hidden = hiddenMaterials(runtime);
         List<MaterialRow> top = new ArrayList<>();
         Font font = minecraft.font;
         for (MaterialList.Entry entry : all) {
             if (entry.missing() <= 0L) {
                 break;
             }
-            if (entry.marked()) {
+            if (entry.marked() || hidden.contains(entry.item())) {
                 continue;
             }
             ItemStack stack = stackOf(entry.item());

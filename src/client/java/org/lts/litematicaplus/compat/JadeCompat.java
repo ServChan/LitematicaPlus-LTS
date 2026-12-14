@@ -16,6 +16,7 @@ import net.minecraft.world.phys.Vec3;
 import org.lts.litematicaplus.LitematicaPlusClient;
 import org.lts.litematicaplus.LitematicaPlusConfig;
 import org.lts.litematicaplus.engine.GhostEngine;
+import org.lts.litematicaplus.hud.InfoHud;
 import org.lts.litematicaplus.tool.GhostRaycast;
 import org.lts.litematicaplus.verify.MismatchType;
 import snownee.jade.api.Accessor;
@@ -82,7 +83,12 @@ public final class JadeCompat implements IWailaPlugin {
             }
             BlockState world = accessor.getLevel().getBlockState(pos);
             if (world != accessor.getBlockState()) {
-                tooltip.add(Component.translatable("litematicaplus.jade.ghost").withStyle(ChatFormatting.GOLD), UID);
+                String orientation = InfoHud.orientation(expected);
+                var ghost = Component.translatable("litematicaplus.jade.ghost").withStyle(ChatFormatting.GOLD);
+                if (!orientation.isEmpty()) {
+                    ghost.append(" [" + orientation + "]");
+                }
+                tooltip.add(ghost, UID);
                 return;
             }
             MismatchType type = engine.categoryAt(pos.getX(), pos.getY(), pos.getZ());
