@@ -440,7 +440,7 @@ public final class GhostEngine {
             for (SectionSlot slot : runtime.slots.values()) {
                 if (!before.agrees(next, slot.originX - 1, slot.originY - 1, slot.originZ - 1, slot.originX + 16,
                         slot.originY + 16, slot.originZ + 16)) {
-                    markDirty(runtime, slot);
+                    invalidateMesh(runtime, slot);
                 }
             }
         }
@@ -935,6 +935,19 @@ public final class GhostEngine {
         }
     }
 
+    static void invalidateMesh(PlacementRuntime runtime, SectionSlot slot) {
+        closeSlot(runtime, slot);
+        // Keep the last verification totals but reject any pending vertices from the old layer/atlas.
+        // Ordinary block updates can still present a recent snapshot to avoid starvation in active chunks.
+        slot.appliedRevision = slot.revision;
+        slot.pendingPlanes = null;
+        slot.usedPlanes = null;
+        slot.ghostBuilt = false;
+        slot.built = false;
+        slot.failures = 0;
+        markDirty(runtime, slot);
+    }
+
     private static void completeBorder(PlacementRuntime runtime, SectionSlot slot) {
         if (slot != null && slot.borderIncomplete) {
             markDirty(runtime, slot);
@@ -957,11 +970,12 @@ public final class GhostEngine {
             forgetWorld();
             markEverythingDirty();
         }
+        boolean active = current != null && minecraft.player != null && !this.runtimes.isEmpty();
+        BlockStateModelSet models = active ? refreshModels(minecraft) : null;
         drain(LitematicaPlusConfig.current().meshUploadsPerFrame);
-        if (current == null || minecraft.player == null || this.runtimes.isEmpty()) {
+        if (!active) {
             return;
         }
-        BlockStateModelSet models = refreshModels(minecraft);
         refreshOptions();
         Vec3 camera = this.cameraPosition != null ? this.cameraPosition : minecraft.player.position();
         if (this.ticks % 10L == 0L) {
@@ -980,8 +994,10 @@ public final class GhostEngine {
                 SpecialArguments.clear();
                 for (PlacementRuntime runtime : this.runtimes.values()) {
                     computeSpecials(runtime);
+                    for (SectionSlot slot : runtime.slots.values()) {
+                        invalidateMesh(runtime, slot);
+                    }
                 }
-                markEverythingDirty();
             }
         }
         return models;
@@ -999,6 +1015,9 @@ public final class GhostEngine {
                 slot.tally = null;
                 slot.verdictRules = -1;
                 slot.inFlight = false;
+                slot.pendingPlanes = null;
+                slot.usedPlanes = null;
+                slot.failures = 0;
                 slot.built = false;
                 slot.ghostBuilt = false;
                 slot.chunkLoaded = false;
@@ -1011,16 +1030,19 @@ public final class GhostEngine {
         }
     }
 
+    public boolean currentWorld(Minecraft minecraft) {
+        return minecraft.level != null && minecraft.level == this.level;
+    }
+
     public void frame(Minecraft minecraft, Vec3 camera) {
-        this.cameraPosition = camera;
-        LitematicaPlusConfig config = LitematicaPlusConfig.current();
-        drain(config.meshUploadsPerFrame);
-        ClientLevel current = minecraft.level;
-        if (current == null || current != this.level || minecraft.player == null || this.options == null
+        if (!currentWorld(minecraft) || minecraft.player == null || this.options == null
                 || this.modelIdentity == null || this.runtimes.isEmpty()) {
             return;
         }
-        schedule(minecraft, current, camera, refreshModels(minecraft));
+        this.cameraPosition = camera;
+        BlockStateModelSet models = refreshModels(minecraft);
+        drain(LitematicaPlusConfig.current().meshUploadsPerFrame);
+        schedule(minecraft, minecraft.level, camera, models);
     }
 
     private void refreshOptions() {
@@ -1485,6 +1507,19 @@ public final class GhostEngine {
         }
     }
 
+    static boolean acceptMesh(PlacementRuntime runtime, SectionSlot slot, MeshResult result) {
+        if (result.generation != runtime.generation || slot == null) {
+            return false;
+        }
+        slot.inFlight = false;
+        if (result.revision == slot.revision) {
+            return true;
+        }
+        runtime.enqueueUrgent(slot.key);
+        runtime.dirty.add(slot.key);
+        return result.revision > slot.appliedRevision;
+    }
+
     public void drain(int limit) {
         int processed = 0;
         long deadline = System.nanoTime() + UPLOAD_BUDGET_NANOS;
@@ -1497,11 +1532,10 @@ public final class GhostEngine {
             PlacementRuntime runtime = entry.runtime();
             MeshResult result = entry.result();
             SectionSlot slot = runtime.slots.get(result.sectionKey);
-            if (result.generation != runtime.generation || slot == null) {
+            if (!acceptMesh(runtime, slot, result)) {
                 result.free();
                 continue;
             }
-            slot.inFlight = false;
             if (result.failure != null) {
                 if (this.failureLogs < MAX_FAILURE_LOGS) {
                     this.failureLogs++;
@@ -1512,14 +1546,6 @@ public final class GhostEngine {
                     runtime.dirty.add(slot.key);
                 }
                 continue;
-            }
-            if (result.revision != slot.revision) {
-                runtime.enqueueUrgent(slot.key);
-                runtime.dirty.add(slot.key);
-                if (result.revision <= slot.appliedRevision) {
-                    result.free();
-                    continue;
-                }
             }
             try {
                 apply(runtime, slot, result);
