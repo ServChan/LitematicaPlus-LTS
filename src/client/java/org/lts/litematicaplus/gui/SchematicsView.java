@@ -1,6 +1,7 @@
 package org.lts.litematicaplus.gui;
 
 import com.mojang.blaze3d.Blaze3D;
+import com.mojang.blaze3d.platform.InputConstants;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +19,7 @@ import java.util.stream.Stream;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.Mirror;
@@ -81,6 +83,7 @@ final class SchematicsView extends TabView {
     }
 
     private ListPanel<Entry> list;
+    private InkField search;
     private Drawer drawer = Drawer.NONE;
     private FlatButton placeButton;
     private FlatButton placeSavedButton;
@@ -171,19 +174,36 @@ final class SchematicsView extends TabView {
         return currentDirectory;
     }
 
+    record Layout(int listWidth, int detailWidth, int searchWidth, int sortWidth, int sortOffset) {
+        static final int DIRECTION = 24;
+
+        static Layout of(int width, boolean previews, int preferredSort) {
+            int preferredDetail = Math.max(150, Math.min(previews ? 400 : 340, width * (previews ? 52 : 48) / 100));
+            int usable = width - Theme.GAP;
+            int detail = Math.min(preferredDetail, Math.max(usable / 2, usable - 104));
+            int list = usable - detail;
+            int remaining = list - preferredSort - DIRECTION - Theme.GAP * 2;
+            if (remaining >= 72) {
+                return new Layout(list, detail, remaining, preferredSort, 0);
+            }
+            return new Layout(list, detail, list, list - DIRECTION - Theme.GAP, Theme.CONTROL_HEIGHT + 4);
+        }
+    }
+
     @Override
     void init() {
         boolean previews = PreviewService.enabled();
-        this.detailWidth = Math.max(150, Math.min(previews ? 400 : 340, this.width * (previews ? 52 : 48) / 100));
-        int listWidth = this.width - this.detailWidth - Theme.GAP;
-        this.detailX = this.left + listWidth + Theme.GAP;
         int sortWidth = 0;
         for (Sort entry : Sort.values()) {
             sortWidth = Math.max(sortWidth, this.font.width(tr(entry.key())) + 12);
         }
-        int directionWidth = 24;
-        int searchWidth = listWidth - sortWidth - directionWidth - Theme.GAP * 2;
-        FlatButton sortButton = add(FlatButton.secondary(this.left + searchWidth + Theme.GAP, this.top, sortWidth,
+        Layout layout = Layout.of(this.width, previews, sortWidth);
+        int listWidth = layout.listWidth();
+        this.detailWidth = layout.detailWidth();
+        this.detailX = this.left + listWidth + Theme.GAP;
+        int sortY = this.top + layout.sortOffset();
+        int directionX = this.left + listWidth - Layout.DIRECTION;
+        FlatButton sortButton = add(FlatButton.secondary(directionX - Theme.GAP - layout.sortWidth(), sortY, layout.sortWidth(),
                 tr(sort.key()), button -> {
                     sort = sort.next();
                     descending = sort.descendingByDefault;
@@ -191,23 +211,25 @@ final class SchematicsView extends TabView {
                     loadVolumes();
                 }));
         sortButton.setTooltip(Tooltip.create(tr("litematicaplus.schematics.sort.tip", tr(sort.key()))));
-        FlatButton directionButton = add(FlatButton.secondary(this.left + listWidth - directionWidth, this.top,
-                directionWidth, Component.literal(descending ? "\u2193" : "\u2191"), button -> {
+        FlatButton directionButton = add(FlatButton.secondary(directionX, sortY,
+                Layout.DIRECTION, Component.literal(descending ? "\u2193" : "\u2191"), button -> {
                     descending = !descending;
                     this.screen.refresh();
                 }));
         directionButton.setTooltip(Tooltip.create(tr(descending ? "litematicaplus.schematics.sort.descending"
                 : "litematicaplus.schematics.sort.ascending")));
-        InkField search = field(this.left, this.top, searchWidth, filter, tr("litematicaplus.schematics.search"), 64).clearable();
-        search.setResponder(value -> {
+        this.search = field(this.left, this.top, layout.searchWidth(), filter,
+                tr("litematicaplus.schematics.search"), 64).clearable();
+        this.search.setResponder(value -> {
             filter = value;
             applyFilter();
         });
         int bottomY = this.top + this.height - Theme.CONTROL_HEIGHT;
-        this.list = add(new ListPanel<Entry>(this.left, this.top + Theme.CONTROL_HEIGHT + 4, listWidth,
-                bottomY - 4 - (this.top + Theme.CONTROL_HEIGHT + 4), Theme.ROW_HEIGHT, tr("litematicaplus.tab.schematics"),
-                this::renderRow)
+        int listTop = sortY + Theme.CONTROL_HEIGHT + 4;
+        this.list = add(new ListPanel<Entry>(this.left, listTop, listWidth,
+                bottomY - 4 - listTop, Theme.ROW_HEIGHT, tr("litematicaplus.tab.schematics"), this::renderRow)
                 .describe(Entry::name)
+                .activateOnClick(Entry::parent)
                 .onSelect(this::select)
                 .onActivate(this::activate)
                 .empty(tr("litematicaplus.schematics.empty_title"), tr("litematicaplus.schematics.empty_hint")));
@@ -294,6 +316,32 @@ final class SchematicsView extends TabView {
         } else {
             applyFilter();
         }
+    }
+
+    @Override
+    boolean keyPressed(KeyEvent event) {
+        if (event.key() == InputConstants.KEY_F && event.hasControlDown() && !HubScreen.typing(this.screen.getFocused())) {
+            this.screen.setFocused(this.search);
+            this.search.moveCursorToEnd(false);
+            return true;
+        }
+        if (!this.search.isFocused()) {
+            return false;
+        }
+        if (event.key() == InputConstants.KEY_ESCAPE && !this.search.getValue().isEmpty()) {
+            this.search.setValue("");
+            return true;
+        }
+        if (event.key() == InputConstants.KEY_DOWN || event.key() == InputConstants.KEY_RETURN
+                || event.key() == InputConstants.KEY_NUMPADENTER) {
+            this.screen.setFocused(this.list);
+            if (this.list.selectedIndex() < 0 && !this.list.items().isEmpty()) {
+                this.list.select(0);
+                select(this.list.selectedItem());
+            }
+            return true;
+        }
+        return false;
     }
 
     private void toggleDrawer(Drawer target) {
@@ -662,6 +710,7 @@ final class SchematicsView extends TabView {
             this.placeRotation = Rotation.NONE;
             this.placeMirror = Mirror.NONE;
         }
+        this.drawer = Drawer.NONE;
         this.editingPlace = true;
         this.screen.refresh();
     }
@@ -813,10 +862,6 @@ final class SchematicsView extends TabView {
     }
 
     private void select(Entry entry) {
-        if (entry != null && entry.parent()) {
-            activate(entry);
-            return;
-        }
         if (this.editingPlace && entry != this.selected) {
             this.editingPlace = false;
             this.screen.refresh();
@@ -1010,8 +1055,15 @@ final class SchematicsView extends TabView {
         graphics.fill(x + 11, y + 11, x + 15, y + 12, Theme.TEXT_BRIGHT);
         String size = rowValue(entry);
         int sizeWidth = rowFont.width(size);
-        Ui.clipped(graphics, rowFont, entry.name(), x + 24, textY, rowWidth - 36 - sizeWidth, Theme.TEXT);
-        Ui.right(graphics, rowFont, size, x + rowWidth - 6, textY, Theme.TEXT_DIM);
+        boolean showSize = rowWidth >= 36 + sizeWidth + 52;
+        Ui.clipped(graphics, rowFont, entry.name(), x + 24, textY, rowWidth - 30 - (showSize ? sizeWidth + 6 : 0), Theme.TEXT);
+        if (showSize) {
+            Ui.right(graphics, rowFont, size, x + rowWidth - 6, textY, Theme.TEXT_DIM);
+        }
+        if (hovered && (!showSize || rowFont.width(entry.name()) > rowWidth - 36 - sizeWidth)) {
+            graphics.setTooltipForNextFrame(rowFont.split(Component.literal(entry.name() + "\n" + size), 240),
+                    x + rowWidth / 2, y + rowHeight);
+        }
     }
 
     private static String rowValue(Entry entry) {
@@ -1069,8 +1121,8 @@ final class SchematicsView extends TabView {
         Ui.clipped(graphics, this.font, title, x, y, inner, Theme.TEXT_BRIGHT);
         y += 13;
         if (this.metadataError != null) {
-            graphics.textWithWordWrap(this.font, tr("litematicaplus.schematics.unreadable", this.metadataError), x, y,
-                    inner, Theme.DANGER, false);
+            Ui.wrapped(graphics, this.font, tr("litematicaplus.schematics.unreadable", this.metadataError), x, y,
+                    inner, (this.top + panelHeight - y - 2) / 10, Theme.DANGER, mouseX, mouseY);
             return;
         }
         if (this.metadata == null) {
@@ -1145,10 +1197,9 @@ final class SchematicsView extends TabView {
             return y;
         }
         Component label = tr(key);
-        graphics.text(this.font, label, x, y, Theme.TEXT_DIM, false);
-        int labelWidth = this.font.width(label) + 6;
-        String shown = this.font.width(value) > inner - labelWidth
-                ? this.font.plainSubstrByWidth(value, Math.max(0, inner - labelWidth - 6)) + ".." : value;
+        int labelWidth = Math.min(this.font.width(label), inner / 2);
+        Ui.clipped(graphics, this.font, label.getString(), x, y, labelWidth, Theme.TEXT_DIM);
+        String shown = Ui.fit(this.font, value, inner - labelWidth - 6);
         Ui.right(graphics, this.font, shown, x + inner, y, Theme.TEXT);
         return y + 12;
     }

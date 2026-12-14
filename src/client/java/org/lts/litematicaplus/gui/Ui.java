@@ -82,8 +82,18 @@ public final class Ui {
         if (maxWidth <= 0) {
             return;
         }
-        String shown = font.width(text) > maxWidth ? font.plainSubstrByWidth(text, Math.max(0, maxWidth - 6)) + ".." : text;
-        graphics.text(font, shown, x, y, color, false);
+        graphics.text(font, fit(font, text, maxWidth), x, y, color, false);
+    }
+
+    static String fit(Font font, String text, int width) {
+        if (width <= 0) {
+            return "";
+        }
+        if (font.width(text) <= width) {
+            return text;
+        }
+        String suffix = font.plainSubstrByWidth("..", width);
+        return font.plainSubstrByWidth(text, width - font.width(suffix)) + suffix;
     }
 
     public static int wrapped(GuiGraphicsExtractor graphics, Font font, Component text, int x, int y, int width,
@@ -98,7 +108,7 @@ public final class Ui {
         }
         if (lines.size() > shown) {
             int end = x + font.width(lines.get(shown - 1)) + 1;
-            if (end + font.width("..") <= x + width + 4) {
+            if (end + font.width("..") <= x + width) {
                 graphics.text(font, "..", end, y + (shown - 1) * 10, color, false);
             }
         }
@@ -142,9 +152,35 @@ public final class Ui {
     public static void emptyState(GuiGraphicsExtractor graphics, Font font, int x, int y, int width, int height,
             Component title, Component hint) {
         panel(graphics, x, y, width, height);
-        int centerY = y + height / 2;
-        heading(graphics, font, title, x + (width - font.width(title)) / 2, centerY - 16, 1.0F, Theme.TEXT_BRIGHT);
-        int hintWidth = Math.min(width - 32, 320);
-        graphics.textWithWordWrap(font, hint, x + (width - hintWidth) / 2, centerY, hintWidth, Theme.TEXT_DIM, false);
+        emptyMessage(graphics, font, x, y, width, height, title, hint, -1, -1);
+    }
+
+    static void emptyMessage(GuiGraphicsExtractor graphics, Font font, int x, int y, int width, int height,
+            Component title, Component hint, int mouseX, int mouseY) {
+        int inner = Math.min(320, width - Math.min(32, Math.max(4, width / 8)));
+        if (inner <= 0 || height <= 2) {
+            return;
+        }
+        int pitch = font.lineHeight + 1;
+        int capacity = Math.max(0, (height - 2) / pitch);
+        List<FormattedCharSequence> titles = font.split(title, inner);
+        List<FormattedCharSequence> hints = font.split(hint, inner);
+        int titleLines = Math.min(capacity, titles.size());
+        int hintLines = Math.min(capacity - titleLines, hints.size());
+        int gap = hintLines == 0 ? 0 : Math.min(4, height - 2 - (titleLines + hintLines) * pitch);
+        int top = y + (height - (titleLines + hintLines) * pitch - gap) / 2;
+        graphics.enableScissor(x + 1, y + 1, x + width - 1, y + height - 1);
+        for (int i = 0; i < titleLines; i++) {
+            graphics.centeredText(font, titles.get(i), x + width / 2, top + i * pitch, Theme.TEXT_BRIGHT);
+        }
+        top += titleLines * pitch + gap;
+        for (int i = 0; i < hintLines; i++) {
+            graphics.text(font, hints.get(i), x + (width - inner) / 2, top + i * pitch, Theme.TEXT_DIM, false);
+        }
+        graphics.disableScissor();
+        if ((titleLines < titles.size() || hintLines < hints.size())
+                && mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + height) {
+            graphics.setTooltipForNextFrame(font.split(title.copy().append("\n").append(hint), 240), mouseX, mouseY);
+        }
     }
 }
