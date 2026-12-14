@@ -243,6 +243,10 @@ public final class HubScreen extends Screen {
         if (this.view != null && this.view.mouseDragged(event, dx, dy)) {
             return true;
         }
+        // ContainerEventHandler forwards only left drags in 26.3. Never start a pan by hovering.
+        if (getFocused() instanceof PreviewWidget preview && preview.capturesPan(event)) {
+            return preview.mouseDragged(event, dx, dy);
+        }
         return super.mouseDragged(event, dx, dy);
     }
 
@@ -250,6 +254,9 @@ public final class HubScreen extends Screen {
     public boolean mouseReleased(MouseButtonEvent event) {
         if (this.view != null && this.view.mouseReleased(event)) {
             return true;
+        }
+        if (getFocused() instanceof PreviewWidget preview && preview.capturesPan(event)) {
+            return preview.mouseReleased(event);
         }
         return super.mouseReleased(event);
     }
@@ -343,16 +350,18 @@ public final class HubScreen extends Screen {
         int tabCount = BUILD.size() + SCHEMES.size() + 1 + (this.more ? extra.size() : 0);
         int room = this.height - y - 16;
         boolean roomy = room >= tabCount * 15 + 4 * 14 + 3 * 5;
-        this.sectionHeight = roomy ? 14 : 11;
         int sectionGap = roomy ? 5 : 2;
-        this.navPitch = Math.max(11, Math.min(20, (room - 4 * this.sectionHeight - 3 * sectionGap) / tabCount));
+        this.sectionHeight = roomy ? 14 : room >= tabCount * 11 + 58 ? 11 : 0;
+        int moreHeight = Math.max(13, this.sectionHeight + 3);
+        int headers = this.sectionHeight == 0 ? 0 : (this.sectionHeight + 1) * 3;
+        int reserved = headers + 3 * sectionGap + moreHeight + (this.more ? 2 : 0);
+        this.navPitch = Math.max(11, Math.min(20, (room - reserved) / tabCount));
         y = addNavGroup(y, "build", BUILD);
         y += sectionGap;
         y = addNavGroup(y, "schemes", SCHEMES);
         y += sectionGap;
         y = addNavGroup(y, "mod", List.of(Tab.SETTINGS));
         y += sectionGap;
-        int moreHeight = Math.max(13, Math.min(18, this.sectionHeight + 3));
         this.moreButton = addRenderableWidget(new FlatButton(NAV_MARGIN, y, this.sidebarWidth - 2 * NAV_MARGIN,
                 moreHeight, moreLabel, FlatButton.Style.NAV_GROUP,
                 pressed -> {
@@ -374,6 +383,9 @@ public final class HubScreen extends Screen {
     }
 
     private int addNavGroup(int y, String key, List<Tab> tabs) {
+        if (this.sectionHeight == 0) {
+            return addNavTabs(y, tabs);
+        }
         this.navLabels.add(new NavLabel(Component.translatable("litematicaplus.menu.group." + key).getString(), y));
         return addNavTabs(y + this.sectionHeight + 1, tabs);
     }

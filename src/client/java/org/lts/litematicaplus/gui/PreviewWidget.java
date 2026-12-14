@@ -23,6 +23,7 @@ final class PreviewWidget extends AbstractWidget {
     private PreviewService.Source source;
     private PreviewRaster.View view;
     private boolean dragged;
+    private boolean panning;
     private final TextMemo simplifiedNote = new TextMemo();
 
     PreviewWidget(int x, int y, int width, int height, PreviewService.Source source, String name) {
@@ -36,6 +37,7 @@ final class PreviewWidget extends AbstractWidget {
     void setSource(PreviewService.Source next, String name) {
         this.source = next;
         this.visible = next != null;
+        this.panning = false;
         this.dragged = false;
         if (next != null) {
             this.view = PreviewService.view(next);
@@ -79,7 +81,8 @@ final class PreviewWidget extends AbstractWidget {
         };
         int color = entry.status() == PreviewService.Status.FAILED ? Theme.DANGER : Theme.TEXT_DIM;
         Component text = Component.translatable(key);
-        graphics.textWithWordWrap(font, text, x + 6, y + height / 2 - 4, width - 12, color, false);
+        int lines = Math.min(font.split(text, width - 12).size(), (height - 2) / 10);
+        Ui.wrapped(graphics, font, text, x + 6, y + (height - lines * 10) / 2, width - 12, lines, color, mouseX, mouseY);
     }
 
     @Override
@@ -90,8 +93,22 @@ final class PreviewWidget extends AbstractWidget {
     @Override
     public void onClick(MouseButtonEvent event, boolean doubleClick) {
         this.dragged = false;
+        this.panning = event.button() == InputConstants.MOUSE_BUTTON_RIGHT;
         if (doubleClick && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             apply(PreviewRaster.View.DEFAULT, false);
+        }
+    }
+
+    boolean capturesPan(MouseButtonEvent event) {
+        return this.panning && isActive() && event.button() == InputConstants.MOUSE_BUTTON_RIGHT;
+    }
+
+    @Override
+    public void setFocused(boolean focused) {
+        super.setFocused(focused);
+        if (!focused) {
+            this.panning = false;
+            this.dragged = false;
         }
     }
 
@@ -99,7 +116,7 @@ final class PreviewWidget extends AbstractWidget {
     protected void onDrag(MouseButtonEvent event, double dx, double dy) {
         this.dragged = true;
         if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
-            double side = Math.max(1.0, Math.min(getWidth(), getHeight()));
+            double side = Math.max(1.0, Math.min(getWidth(), getHeight()) - 2);
             apply(this.view.panned(dx / side, dy / side), true);
         } else {
             apply(this.view.rotated(-dx * ROTATE_SPEED, dy * ROTATE_SPEED), true);
@@ -108,6 +125,7 @@ final class PreviewWidget extends AbstractWidget {
 
     @Override
     public void onRelease(MouseButtonEvent event) {
+        this.panning = false;
         if (this.dragged) {
             this.dragged = false;
             apply(this.view, false);

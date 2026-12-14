@@ -48,7 +48,7 @@ public final class PreviewService {
     private static final int TRIM_EVERY_WRITES = 16;
     private static final long DRAG_SETTLE_MILLIS = 400L;
     private static final long RETRY_MILLIS = 30_000L;
-    private static final String ALGORITHM = "litematicaplus-preview-2";
+    private static final String ALGORITHM = "litematicaplus-preview-3";
     private static final String SIMPLIFIED_SUFFIX = ".simple.png";
 
     public enum Status {
@@ -218,7 +218,11 @@ public final class PreviewService {
 
     public static void setView(Source source, PreviewRaster.View view, boolean dragging) {
         String key = key(source);
-        VIEWS.put(key, view);
+        if (view.equals(PreviewRaster.View.DEFAULT)) {
+            VIEWS.remove(key);
+        } else {
+            VIEWS.put(key, view);
+        }
         if (dragging) {
             DRAGGED_AT.put(key, System.currentTimeMillis());
         } else {
@@ -421,7 +425,7 @@ public final class PreviewService {
 
     private static void publishStatus(Work work, Status status) {
         Minecraft.getInstance().execute(() -> {
-            if (work.generation != generation) {
+            if (work.generation != generation || WORK.get(work.key) != work) {
                 return;
             }
             Entry entry = ENTRIES.get(work.key);
@@ -434,7 +438,7 @@ public final class PreviewService {
     private static void publish(Work work, int[] abgr, int size, boolean simplified) {
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.execute(() -> {
-            if (work.generation != generation) {
+            if (work.generation != generation || WORK.get(work.key) != work) {
                 return;
             }
             Entry entry = ENTRIES.get(work.key);
@@ -455,7 +459,7 @@ public final class PreviewService {
                 }
                 NativeImage pixels = entry.texture.getPixels();
                 if (pixels == null) {
-                    return;
+                    throw new IllegalStateException("Preview texture no longer has a pixel buffer");
                 }
                 MemoryUtil.memIntBuffer(pixels.getPointer(), abgr.length).put(abgr);
                 entry.texture.upload();
