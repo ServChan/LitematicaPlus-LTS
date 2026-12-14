@@ -190,10 +190,10 @@ public final class EasyPlace {
         }
         if (player.isFallFlying()) {
             sessionConsumed = false;
-            return config.placementRestriction && restricted(minecraft, 0);
+            return restricted(minecraft, Guard.select(config, false));
         }
         if (!active(config)) {
-            return config.placementRestriction && restricted(minecraft, 0);
+            return restricted(minecraft, Guard.select(config, false));
         }
         if (config.easyPlaceAllowInteraction && !sessionConsumed && interacting(minecraft) && !itemStateAimed(minecraft)) {
             return false;
@@ -212,7 +212,7 @@ public final class EasyPlace {
         if (interacting(minecraft)) {
             return !config.easyPlaceAllowInteraction && insideAnyPlacement(((BlockHitResult) minecraft.hitResult).getBlockPos());
         }
-        return (config.easyPlaceRestrictArea || config.placementRestriction) && restricted(minecraft, RESTRICT_MARGIN);
+        return restricted(minecraft, Guard.select(config, true));
     }
 
     public static boolean onPick(Minecraft minecraft) {
@@ -595,7 +595,32 @@ public final class EasyPlace {
         return PlacementSolver.orientationMatches(placed, target);
     }
 
-    private static boolean restricted(Minecraft minecraft, int margin) {
+    enum Guard {
+        OFF, PLACEMENT, AREA;
+
+        static Guard select(LitematicaPlusConfig config, boolean easyPlaceActive) {
+            if (easyPlaceActive && config.easyPlaceRestrictArea) {
+                return AREA;
+            }
+            return config.placementRestriction ? PLACEMENT : OFF;
+        }
+
+        boolean blocks(BlockState wanted, Item held, boolean nearby) {
+            if (this == OFF || wanted == null && (this != AREA || !nearby)) {
+                return false;
+            }
+            if ((wanted == null || wanted.isAir()) && held instanceof BlockItem item
+                    && UtilityBlocks.workstation(item.getBlock())) {
+                return false;
+            }
+            return this == AREA || InventoryHelper.itemFor(wanted) != held;
+        }
+    }
+
+    private static boolean restricted(Minecraft minecraft, Guard guard) {
+        if (guard == Guard.OFF) {
+            return false;
+        }
         HitResult hit = minecraft.hitResult;
         if (!(hit instanceof BlockHitResult blockHit) || hit.getType() != HitResult.Type.BLOCK) {
             return false;
@@ -617,26 +642,18 @@ public final class EasyPlace {
         }
         BlockPos target = clickedState.canBeReplaced() ? clicked : clicked.relative(blockHit.getDirection());
         GhostEngine engine = GhostEngine.get();
-        if (!nearPlacement(engine, target, margin)) {
-            return false;
-        }
         BlockState wanted = engine.schematicStateAt(target.getX(), target.getY(), target.getZ());
-        if ((wanted == null || wanted.isAir()) && stack.getItem() instanceof BlockItem blockItem
-                && UtilityBlocks.workstation(blockItem.getBlock())) {
+        boolean nearby = guard == Guard.AREA && wanted == null && nearPlacement(engine, target);
+        if (!guard.blocks(wanted, stack.getItem(), nearby)) {
             return false;
         }
-        if (margin <= 0 && wanted != null && InventoryHelper.itemFor(wanted) == stack.getItem()) {
-            return false;
-        }
-        Notify.actionBar(margin > 0 ? "litematicaplus.message.easy_place_restricted"
+        Notify.actionBar(guard == Guard.AREA ? "litematicaplus.message.easy_place_restricted"
                 : "litematicaplus.message.placement_restricted");
         return true;
     }
 
-    private static boolean nearPlacement(GhostEngine engine, BlockPos pos, int margin) {
-        if (margin <= 0) {
-            return engine.runtimeAt(pos.getX(), pos.getY(), pos.getZ()) != null;
-        }
+    private static boolean nearPlacement(GhostEngine engine, BlockPos pos) {
+        int margin = RESTRICT_MARGIN;
         for (PlacementRuntime runtime : engine.runtimes()) {
             PlacementVolume volume = runtime.volume();
             if (volume == null || !runtime.placement().enabled()) {

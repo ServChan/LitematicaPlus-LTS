@@ -19,6 +19,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.lts.litematicaplus.TestBootstrap;
+import org.lts.litematicaplus.engine.GhostEngine;
 import org.lts.litematicaplus.schematic.RegionBuilder;
 import org.lts.litematicaplus.schematic.Schematic;
 import org.lts.litematicaplus.schematic.SchematicMetadata;
@@ -160,6 +161,70 @@ class PlacementLayoutTest {
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    void hiddenRegionAndRemovedCopyDoNotLeaveEditedGhostsInTheBuild() {
+        Schematic schematic = house();
+        PlacementLayout layout = PlacementLayout.of(PlacementTransform.IDENTITY);
+        Map<Long, BlockState> overrides = Map.of(
+                BlockPos.asLong(0, 1, 0), Blocks.GOLD_BLOCK.defaultBlockState(),
+                BlockPos.asLong(5, 0, 0), Blocks.EMERALD_BLOCK.defaultBlockState(),
+                BlockPos.asLong(1, 0, 0), Blocks.DIAMOND_BLOCK.defaultBlockState());
+        PlacementVolume hidden = PlacementVolume.build(schematic, layout, Set.of("Tower"), Map.of(), null, overrides);
+        assertEquals(3L, hidden.totalBlocks());
+        assertEquals(Blocks.DIAMOND_BLOCK.defaultBlockState(), hidden.stateAt(1, 0, 0));
+        PlacementVolume visible = PlacementVolume.build(schematic, layout, Set.of(), Map.of(), null, overrides);
+        assertEquals(5L, visible.totalBlocks());
+        assertEquals(Blocks.GOLD_BLOCK.defaultBlockState(), visible.stateAt(0, 1, 0));
+    }
+
+    @Test
+    void editedAndErasedCellsFollowMovedRegionAndGridSpacing() {
+        SchematicPlacement placement = new SchematicPlacement(UUID.randomUUID(), "House", "house.litematic",
+                new BlockPos(-12, -60, 42));
+        placement.markReady(house());
+        placement.setGrid(new PlacementGrid(0, 1, 0, 0, 0, 0, 5, 0, 0));
+        placement.editedCells().put(BlockPos.asLong(6, 1, 0), stairs(Direction.EAST));
+        placement.removedCells().add(BlockPos.asLong(5, 1, 0));
+        placement.editedCells().put(BlockPos.asLong(5, 0, 0), Blocks.GOLD_BLOCK.defaultBlockState());
+        PlacementLayout original = placement.layout();
+        placement.regionPlacements().put("Tower", new RegionPlacement(2, 3, 0, Rotation.CLOCKWISE_90, Mirror.NONE));
+        placement.setGrid(placement.grid().withStep(0, 8));
+        PlacementEdits.transform(placement, original);
+        assertEquals(stairs(Direction.SOUTH), placement.editedCells().get(BlockPos.asLong(10, 4, 1)));
+        assertEquals(Blocks.GOLD_BLOCK.defaultBlockState(), placement.editedCells().get(BlockPos.asLong(8, 0, 0)));
+        assertEquals(BlockPos.asLong(10, 4, 0), placement.removedCells().getFirst());
+
+        PlacementLayout moved = placement.layout();
+        placement.regionPlacements().clear();
+        placement.setGrid(original.grid());
+        PlacementEdits.transform(placement, moved);
+        assertEquals(stairs(Direction.EAST), placement.editedCells().get(BlockPos.asLong(6, 1, 0)));
+        assertEquals(BlockPos.asLong(5, 1, 0), placement.removedCells().getFirst());
+    }
+
+    @Test
+    void managerKeepsEditsAttachedAcrossGridAndSubregionControls() {
+        PlacementManager manager = PlacementManager.get();
+        SchematicPlacement placement = new SchematicPlacement(UUID.randomUUID(), "House", "house.litematic",
+                new BlockPos(8, 64, -30));
+        placement.markReady(house());
+        placement.setEnabled(false); // Exercise the controller without starting a renderer.
+        try {
+            manager.setGrid(placement, new PlacementGrid(0, 1, 0, 0, 0, 0, 0, 0, 0));
+            manager.editCell(placement, placement.origin().offset(4, 1, 0), stairs(Direction.EAST));
+            manager.removeCell(placement, placement.origin().offset(3, 1, 0));
+            manager.setRegionPlacement(placement, "Tower", new RegionPlacement(5, 0, 0, Rotation.CLOCKWISE_90, Mirror.NONE));
+            assertEquals(stairs(Direction.SOUTH), placement.editedCells().get(BlockPos.asLong(11, 1, 1)));
+            assertEquals(BlockPos.asLong(11, 1, 0), placement.removedCells().getFirst());
+            manager.resetRegionPlacements(placement);
+            manager.setGrid(placement, placement.grid().withStep(0, 10));
+            assertEquals(placement.origin().offset(11, 1, 0), manager.undoLastEdit(placement));
+            assertEquals(placement.origin().offset(10, 1, 0), manager.restoreLastCell(placement));
+        } finally {
+            GhostEngine.get().remove(placement.id());
         }
     }
 }

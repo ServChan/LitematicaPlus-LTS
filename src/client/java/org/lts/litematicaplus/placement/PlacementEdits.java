@@ -1,8 +1,10 @@
 package org.lts.litematicaplus.placement;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
@@ -11,80 +13,137 @@ import org.lts.litematicaplus.schematic.SchematicRegion;
 import org.lts.litematicaplus.world.PlacementVolume;
 
 final class PlacementEdits {
-    private final PlacementTransform from;
-    private final PlacementTransform to;
-    private final Rotation inverse;
+    private record Frame(PlacementTransform from, PlacementTransform to, Rotation inverse) {
+        Frame(PlacementTransform from, PlacementTransform to) {
+            this(from, to, switch (from.rotation()) {
+                case CLOCKWISE_90 -> Rotation.COUNTERCLOCKWISE_90;
+                case COUNTERCLOCKWISE_90 -> Rotation.CLOCKWISE_90;
+                default -> from.rotation();
+            });
+        }
+
+        BlockState turn(BlockState state) {
+            if (from.rotation() == to.rotation() && from.mirror() == to.mirror()) {
+                return state;
+            }
+            return to.apply(state.rotate(inverse).mirror(from.mirror()));
+        }
+    }
+
+    private record Owner(PlacementVolume.RegionBox box, Frame frame, boolean visible) {
+    }
+
+    private record Mapped(long key, Frame frame) {
+    }
+
+    private final Frame main;
     private final PlacementGrid grid;
-    private final List<PlacementVolume.RegionBox> boxes;
+    private final PlacementGrid nextGrid;
+    private final List<Owner> owners = new ArrayList<>();
     private final int[] oldStep;
     private final int[] newStep;
 
-    private PlacementEdits(SchematicPlacement placement, PlacementLayout previous) {
+    private PlacementEdits(SchematicPlacement placement, PlacementLayout previous, Set<String> oldDisabled) {
         PlacementLayout current = placement.layout();
-        this.from = previous.transform();
-        this.to = current.transform();
-        Rotation[] rotations = Rotation.values();
-        this.inverse = rotations[Math.floorMod(-this.from.rotation().ordinal(), rotations.length)];
+        this.main = new Frame(previous.transform(), current.transform());
         this.grid = previous.grid();
-        List<SchematicRegion> regions = this.grid.active() && placement.schematic() != null
-                ? placement.schematic().regions().values().stream()
-                        .filter(region -> !placement.disabledRegions().contains(region.name())).toList()
-                : List.of();
-        this.boxes = regions.stream().map(region -> PlacementVolume.regionBox(region, previous.mapping(region))).toList();
-        this.oldStep = PlacementVolume.gridSteps(previous, regions);
-        this.newStep = PlacementVolume.gridSteps(current, regions);
+        this.nextGrid = current.grid();
+        List<SchematicRegion> regions = placement.schematic() != null
+                && (this.grid.active() || !previous.regions().equals(current.regions()))
+                ? List.copyOf(placement.schematic().regions().values()) : List.of();
+        for (SchematicRegion region : regions) {
+            RegionMapping before = previous.mapping(region);
+            Frame frame = previous.region(region.name()).equals(current.region(region.name())) ? this.main
+                    : new Frame(frameOf(before), frameOf(current.mapping(region)));
+            this.owners.add(new Owner(PlacementVolume.regionBox(region, before), frame,
+                    !oldDisabled.contains(region.name())));
+        }
+        this.oldStep = PlacementVolume.gridSteps(previous, regions.stream()
+                .filter(region -> !oldDisabled.contains(region.name())).toList());
+        this.newStep = PlacementVolume.gridSteps(current, regions.stream()
+                .filter(region -> !placement.disabledRegions().contains(region.name())).toList());
+    }
+
+    private static PlacementTransform frameOf(RegionMapping mapping) {
+        return new PlacementTransform(mapping.worldX(0, 0), mapping.worldY(0), mapping.worldZ(0, 0),
+                mapping.rotation(), mapping.mirror());
     }
 
     static void transform(SchematicPlacement placement, PlacementLayout previous) {
+        transform(placement, previous, placement.disabledRegions());
+    }
+
+    static void transform(SchematicPlacement placement, PlacementLayout previous, Set<String> oldDisabled) {
         PlacementTransform old = previous.transform();
         if (placement.editedCells().isEmpty() && placement.removedCells().isEmpty()
-                || old.rotation() == placement.rotation() && old.mirror() == placement.mirror()) {
+                || old.rotation() == placement.rotation() && old.mirror() == placement.mirror()
+                && previous.grid().equals(placement.grid()) && previous.regions().equals(placement.regionPlacements())
+                && oldDisabled.equals(placement.disabledRegions())) {
             return;
         }
-        PlacementEdits transform = new PlacementEdits(placement, previous);
+        PlacementEdits transform = new PlacementEdits(placement, previous, oldDisabled);
         Map<Long, BlockState> edits = new LinkedHashMap<>();
-        placement.editedCells().forEach((cell, state) -> edits.put(transform.cell(cell),
-                transform.to.apply(state.rotate(transform.inverse).mirror(transform.from.mirror()))));
+        placement.editedCells().forEach((cell, state) -> {
+            Mapped mapped = transform.map(cell);
+            edits.put(mapped.key(), mapped.frame().turn(state));
+        });
         placement.editedCells().clear();
         placement.editedCells().putAll(edits);
-        placement.removedCells().replaceAll(transform::cell);
+        placement.removedCells().replaceAll(cell -> transform.map(cell).key());
     }
 
-    private long cell(long key) {
+    private Mapped map(long key) {
         BlockPos offset = BlockPos.of(key);
-        BlockPos copy = copyOf(this.from.originX() + offset.getX(), this.from.originY() + offset.getY(),
-                this.from.originZ() + offset.getZ());
-        int x = offset.getX() - copy.getX() * this.oldStep[0];
-        int z = offset.getZ() - copy.getZ() * this.oldStep[2];
-        int localX = PlacementTransform.rotateX(this.inverse, x, z);
-        int localZ = PlacementTransform.rotateZ(this.inverse, x, z);
-        if (this.from.mirror() == Mirror.FRONT_BACK) {
-            localX = -localX;
-        }
-        if (this.from.mirror() == Mirror.LEFT_RIGHT) {
-            localZ = -localZ;
-        }
-        return BlockPos.asLong(this.to.worldX(localX, localZ) - this.to.originX() + copy.getX() * this.newStep[0],
-                offset.getY() + copy.getY() * (this.newStep[1] - this.oldStep[1]),
-                this.to.worldZ(localX, localZ) - this.to.originZ() + copy.getZ() * this.newStep[2]);
-    }
-
-    private BlockPos copyOf(int x, int y, int z) {
-        BlockPos copy = null;
-        for (PlacementVolume.RegionBox box : this.boxes) {
-            int gx = Math.min(this.grid.positiveX(), Math.floorDiv(x - box.minX(), this.oldStep[0]));
-            int gy = Math.min(this.grid.positiveY(), Math.floorDiv(y - box.minY(), this.oldStep[1]));
-            int gz = Math.min(this.grid.positiveZ(), Math.floorDiv(z - box.minZ(), this.oldStep[2]));
-            if (gx < -this.grid.negativeX() || gy < -this.grid.negativeY() || gz < -this.grid.negativeZ()
-                    || x - gx * this.oldStep[0] > box.maxX() || y - gy * this.oldStep[1] > box.maxY()
-                    || z - gz * this.oldStep[2] > box.maxZ()) {
+        int x = this.main.from().originX() + offset.getX();
+        int y = this.main.from().originY() + offset.getY();
+        int z = this.main.from().originZ() + offset.getZ();
+        Owner owner = null;
+        int gx = 0;
+        int gy = 0;
+        int gz = 0;
+        for (Owner candidate : this.owners) {
+            if (owner != null && owner.visible() && !candidate.visible()) {
                 continue;
             }
-            if (copy == null || gy > copy.getY() || gy == copy.getY()
-                    && (gz > copy.getZ() || gz == copy.getZ() && gx > copy.getX())) {
-                copy = new BlockPos(gx, gy, gz);
+            PlacementVolume.RegionBox box = candidate.box();
+            int cx = Math.min(this.grid.positiveX(), Math.floorDiv(x - box.minX(), this.oldStep[0]));
+            int cy = Math.min(this.grid.positiveY(), Math.floorDiv(y - box.minY(), this.oldStep[1]));
+            int cz = Math.min(this.grid.positiveZ(), Math.floorDiv(z - box.minZ(), this.oldStep[2]));
+            if (cx < -this.grid.negativeX() || cy < -this.grid.negativeY() || cz < -this.grid.negativeZ()
+                    || x - cx * this.oldStep[0] > box.maxX() || y - cy * this.oldStep[1] > box.maxY()
+                    || z - cz * this.oldStep[2] > box.maxZ()) {
+                continue;
+            }
+            // Match the order in PlacementVolume.build: Y, Z, X, then region.
+            if (owner == null || candidate.visible() && !owner.visible() || cy > gy
+                    || cy == gy && (cz > gz || cz == gz && cx >= gx)) {
+                owner = candidate;
+                gx = cx;
+                gy = cy;
+                gz = cz;
             }
         }
-        return copy == null ? BlockPos.ZERO : copy;
+        if (gx < -this.nextGrid.negativeX() || gx > this.nextGrid.positiveX()
+                || gy < -this.nextGrid.negativeY() || gy > this.nextGrid.positiveY()
+                || gz < -this.nextGrid.negativeZ() || gz > this.nextGrid.positiveZ()) {
+            // Keep the dormant entry at its previous offset so restoring the grid restores the edit.
+            return new Mapped(key, this.main);
+        }
+        Frame frame = owner == null ? this.main : owner.frame();
+        x -= frame.from().originX() + gx * this.oldStep[0];
+        y -= frame.from().originY() + gy * this.oldStep[1];
+        z -= frame.from().originZ() + gz * this.oldStep[2];
+        int localX = PlacementTransform.rotateX(frame.inverse(), x, z);
+        int localZ = PlacementTransform.rotateZ(frame.inverse(), x, z);
+        if (frame.from().mirror() == Mirror.FRONT_BACK) {
+            localX = -localX;
+        }
+        if (frame.from().mirror() == Mirror.LEFT_RIGHT) {
+            localZ = -localZ;
+        }
+        return new Mapped(BlockPos.asLong(
+                frame.to().worldX(localX, localZ) - this.main.to().originX() + gx * this.newStep[0],
+                frame.to().worldY(y) - this.main.to().originY() + gy * this.newStep[1],
+                frame.to().worldZ(localX, localZ) - this.main.to().originZ() + gz * this.newStep[2]), frame);
     }
 }
