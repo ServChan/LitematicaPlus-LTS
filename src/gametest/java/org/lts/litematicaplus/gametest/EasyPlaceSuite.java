@@ -13,6 +13,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.CrafterBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
@@ -203,8 +205,9 @@ final class EasyPlaceSuite {
 
         strayBlockCheck(context, world);
         interactBehindGhost(context, world);
-        supportUnder(context, world, net.minecraft.world.level.block.Blocks.SNOW, "10c_support_under_snow");
-        supportUnder(context, world, net.minecraft.world.level.block.Blocks.SAND, "10d_support_under_sand");
+        supportUnder(context, world, Blocks.DIRT, Blocks.SNOW, "10c_support_under_snow");
+        supportUnder(context, world, Blocks.SNOW_BLOCK, Blocks.SNOW, "10c_snow_block_under_snow");
+        supportUnder(context, world, Blocks.DIRT, Blocks.SAND, "10d_support_under_sand");
         survivalBreakWrong(context, world);
         lockedSlotKeepsTool(context, world);
         utilityBlocksNearBuild(context, world);
@@ -287,11 +290,11 @@ final class EasyPlaceSuite {
     }
 
     private static void supportUnder(ClientGameTestContext context, TestSingleplayerContext world,
-            net.minecraft.world.level.block.Block top, String shot) {
+            Block base, Block top, String shot) {
         BlockPos support = BASE.offset(-12, 0, 0);
         BlockPos snow = support.above();
         RegionBuilder builder = new RegionBuilder("Snow", 0, 0, 0, 1, 2, 1);
-        builder.set(0, 0, 0, net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState());
+        builder.set(0, 0, 0, base.defaultBlockState());
         builder.set(0, 1, 0, top.defaultBlockState());
         SchematicMetadata metadata = new SchematicMetadata();
         metadata.name = "Snow";
@@ -320,18 +323,18 @@ final class EasyPlaceSuite {
                 && GhostEngine.get().categoryAt(snow.getX(), snow.getY(), snow.getZ())
                 == org.lts.litematicaplus.verify.MismatchType.MISSING, 400);
         context.waitTicks(6);
-        boolean dirt = false;
-        for (int attempt = 0; attempt < 4 && !dirt; attempt++) {
+        boolean basePlaced = false;
+        for (int attempt = 0; attempt < 4 && !basePlaced; attempt++) {
             context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_RIGHT);
-            for (int wait = 0; wait < 20 && !dirt; wait++) {
+            for (int wait = 0; wait < 20 && !basePlaced; wait++) {
                 context.waitTicks(2);
-                dirt = world.getServer().computeOnServer(server -> server.overworld().getBlockState(support)
-                        .is(net.minecraft.world.level.block.Blocks.DIRT));
+                basePlaced = world.getServer().computeOnServer(server -> server.overworld().getBlockState(support)
+                        .is(base));
             }
         }
         context.waitTicks(10);
         boolean layered = false;
-        for (int attempt = 0; attempt < 4 && dirt && !layered; attempt++) {
+        for (int attempt = 0; attempt < 4 && basePlaced && !layered; attempt++) {
             context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_RIGHT);
             for (int wait = 0; wait < 20 && !layered; wait++) {
                 context.waitTicks(2);
@@ -342,7 +345,7 @@ final class EasyPlaceSuite {
         context.runOnClient(client -> PlacementManager.get().remove(placement));
         world.getServer().runCommand("fill " + (support.getX() - 1) + " " + support.getY() + " " + (support.getZ() - 1)
                 + " " + (support.getX() + 1) + " " + (support.getY() + 1) + " " + (support.getZ() + 1) + " minecraft:air");
-        LitematicaPlusGameTest.require(dirt, "easy place should reach the enclosed support block under a " + shot);
+        LitematicaPlusGameTest.require(basePlaced, "easy place should reach the enclosed support block under a " + shot);
         LitematicaPlusGameTest.require(layered, "the top block should go on once its support is placed: " + shot);
     }
 
@@ -511,6 +514,28 @@ final class EasyPlaceSuite {
                 free.getZ() + 0.5);
         TestUi.use(context, world, 10);
         boolean strayBlocked = world.getServer().computeOnServer(server -> server.overworld().getBlockState(free).isAir());
+        context.runOnClient(client -> {
+            LitematicaPlusConfig config = LitematicaPlusConfig.currentCopy();
+            config.easyPlaceRestrictArea = false;
+            config.placementRestriction = true;
+            LitematicaPlusConfig.save(config);
+        });
+        BlockPos outside = free.north();
+        TestUi.aim(context, world, outside.getX() + 0.5, outside.getY(), outside.getZ() - 1.5, outside.getX() + 0.5,
+                outside.getY() + 0.01, outside.getZ() + 0.5);
+        TestUi.use(context, world, 10);
+        boolean manualAllowed = world.getServer().computeOnServer(server -> server.overworld().getBlockState(outside)
+                .is(Blocks.STONE));
+        world.getServer().runCommand("setblock " + outside.getX() + " " + outside.getY() + " " + outside.getZ()
+                + " minecraft:air");
+        context.runOnClient(client -> {
+            LitematicaPlusConfig config = LitematicaPlusConfig.currentCopy();
+            config.easyPlaceRestrictArea = true;
+            config.placementRestriction = false;
+            LitematicaPlusConfig.save(config);
+        });
+        TestUi.aim(context, world, free.getX() + 0.5, free.getY(), free.getZ() - 1.5, free.getX() + 0.5, free.getY() + 0.01,
+                free.getZ() + 0.5);
         world.getServer().runCommand("item replace entity @p weapon.mainhand with minecraft:shulker_box");
         world.getConnection().waitForClientboundPackets();
         context.waitTicks(6);
@@ -534,7 +559,8 @@ final class EasyPlaceSuite {
         world.getServer().runCommand("item replace entity @p weapon.mainhand with minecraft:air");
         world.getConnection().waitForClientboundPackets();
         LitematicaPlusGameTest.require(tableKept, "easy place must not break a crafting table that stands on a wrong cell");
-        LitematicaPlusGameTest.require(strayBlocked, "a plain block next to the schematic must stay restricted");
+        LitematicaPlusGameTest.require(strayBlocked, "a plain block inside the schematic must stay restricted");
+        LitematicaPlusGameTest.require(manualAllowed, "placement guard alone must not block a manual placement outside");
         LitematicaPlusGameTest.require(shulkerPlaced, "a shulker box must be placeable on a cell the schematic leaves empty");
         LitematicaPlusGameTest.require(!guard[0], "the guard must let the player pick their shulker box back up");
         LitematicaPlusGameTest.require(!guard[1], "the guard must allow breaking a wrong crafting table");
