@@ -333,6 +333,8 @@
   "litematicaplus.area.corner_second": "ESQUINA 2",
   "litematicaplus.area.here": "Aquí",
   "litematicaplus.area.here.help": "Pon esta esquina donde estás.",
+  "litematicaplus.area.nudge": "Esquina %1$s, %2$s: paso de 1 bloque. Con Mayús, 16 bloques.",
+  "litematicaplus.area.coverage": "Zonas: %1$s de %2$s. %3$s",
   "litematicaplus.area.save_label": "GUARDAR COMO ESQUEMA",
   "litematicaplus.area.place_label": "LUGAR DE COLOCACIÓN EN EL ARCHIVO",
   "litematicaplus.area.place_embed": "Guardar lugar",

@@ -226,8 +226,11 @@ final class SchematicsView extends TabView {
         });
         int bottomY = this.top + this.height - Theme.CONTROL_HEIGHT;
         int listTop = sortY + Theme.CONTROL_HEIGHT + 4;
+        int createY = bottomY - Theme.CONTROL_HEIGHT - 4;
+        add(FlatButton.secondary(this.left, createY, listWidth, tr("litematicaplus.tab.area"),
+                button -> this.screen.switchTab(HubScreen.Tab.AREA)));
         this.list = add(new ListPanel<Entry>(this.left, listTop, listWidth,
-                bottomY - 4 - listTop, Theme.ROW_HEIGHT, tr("litematicaplus.tab.schematics"), this::renderRow)
+                createY - 4 - listTop, Theme.ROW_HEIGHT, tr("litematicaplus.tab.schematics"), this::renderRow)
                 .describe(Entry::name)
                 .activateOnClick(Entry::parent)
                 .onSelect(this::select)

@@ -45,6 +45,9 @@ final class AreaView extends TabView {
     private int detailX;
     private int detailWidth;
     private int cornerTop;
+    private static final int CORNER_HEADER = 15;
+    private static final int CORNER_GAP = 2;
+    private final boolean[] invalidCorners = new boolean[2];
     private int saveTop;
     private int axiomTop;
     private int placeTop;
@@ -91,7 +94,8 @@ final class AreaView extends TabView {
     @Override
     void init() {
         SelectionManager selection = SelectionManager.get();
-        int listWidth = Math.max(100, this.width * 34 / 100);
+        int listWidth = Math.max(68, this.width * 34 / 100);
+        this.invalidCorners[0] = this.invalidCorners[1] = false;
         this.detailX = this.left + listWidth + Theme.GAP;
         this.detailWidth = this.width - listWidth - Theme.GAP;
         int buttonsY = this.top + this.height - Theme.CONTROL_HEIGHT;
@@ -128,8 +132,8 @@ final class AreaView extends TabView {
             });
             y += Theme.CONTROL_HEIGHT + 4;
             this.cornerTop = y;
-            y = cornerRow(x, y + 11, box, true);
-            y = cornerRow(x, y + 11, box, false);
+            y = cornerRow(x, y + CORNER_HEADER, box, true);
+            y = cornerRow(x, y + CORNER_HEADER, box, false);
             cornersBottom = y;
         } else {
             this.cornerTop = 0;
@@ -149,7 +153,8 @@ final class AreaView extends TabView {
             this.axiomTop = axiomTop;
             addAxiomRow(x, axiomTop + 11);
         }
-        int saveWidth = Math.min(110, this.detailWidth / 3);
+        int saveWidth = Math.min(110, Math.max(this.detailWidth / 3,
+                Math.min(this.detailWidth - 54, this.font.width(tr("litematicaplus.area.save")) + 16)));
         int trimWidth = Math.min(110, this.detailWidth / 3);
         EditBox file = field(x, this.saveTop + 11, this.detailWidth - trimWidth - Theme.GAP, fileName,
                 tr("litematicaplus.area.file_name"), 80);
@@ -175,7 +180,7 @@ final class AreaView extends TabView {
         if (embedPlacement && !placeEdited) {
             fillPlacementFromSelection();
         }
-        int turnWidth = Math.max(48, this.detailWidth / 4);
+        int turnWidth = Math.min(Math.max(48, this.detailWidth / 4), (this.detailWidth - 2 * Theme.GAP) / 3);
         int toggleWidth = this.detailWidth - (turnWidth + Theme.GAP) * 2;
         int cell = (this.detailWidth - Theme.GAP * 2) / 3;
         FlatButton toggle = add(FlatButton.toggle(x, y, toggleWidth, tr("litematicaplus.area.place_embed"),
@@ -311,22 +316,50 @@ final class AreaView extends TabView {
         }
     }
 
+    static int nudged(int value, int direction, boolean shift) {
+        return Math.clamp((long) value + direction * (shift ? 16L : 1L), -30000000, 30000000);
+    }
+
+    private void nudgeButton(EditBox field, Component hint, int x, int y, int width, int direction) {
+        add(new FlatButton(x, y, width, CORNER_HEADER - 2, Component.literal(direction < 0 ? "-" : "+"),
+                FlatButton.Style.SECONDARY, button -> {
+                    Integer value = parse(field);
+                    if (value != null) {
+                        field.setValue(Integer.toString(nudged(value, direction, button.shiftHeld())));
+                    } else {
+                        this.screen.setFocused(field);
+                    }
+                }).withHint(hint));
+    }
+
+    private int cornerCell() {
+        return (this.detailWidth - CORNER_GAP * 3) / 4;
+    }
+
     private int cornerRow(int x, int y, AreaBox box, boolean first) {
         SelectionManager selection = SelectionManager.get();
         BlockPos corner = first ? box.corner1() : box.corner2();
-        int cell = (this.detailWidth - Theme.GAP * 3) / 4;
+        int cell = cornerCell();
+        int nudgeWidth = Math.min(20, (cell - 8) / 2);
         EditBox[] fields = new EditBox[3];
         for (int axis = 0; axis < 3; axis++) {
             String value = corner == null ? "" : Integer.toString(axis == 0 ? corner.getX() : axis == 1 ? corner.getY() : corner.getZ());
-            fields[axis] = field(x + axis * (cell + Theme.GAP), y, cell, value,
-                    Component.literal(axis == 0 ? "X" : axis == 1 ? "Y" : "Z"), 9);
+            int fieldX = x + axis * (cell + CORNER_GAP);
+            String name = "XYZ".substring(axis, axis + 1);
+            fields[axis] = field(fieldX, y, cell, value, Component.literal(name), 9);
+            Component hint = tr("litematicaplus.area.nudge", first ? 1 : 2, name);
+            fields[axis].setTooltip(Tooltip.create(hint));
+            nudgeButton(fields[axis], hint, fieldX, y - CORNER_HEADER, nudgeWidth, -1);
+            nudgeButton(fields[axis], hint, fieldX + cell - nudgeWidth, y - CORNER_HEADER, nudgeWidth, 1);
         }
         for (EditBox field : fields) {
             field.setResponder(ignored -> {
                 Integer px = parse(fields[0]);
                 Integer py = parse(fields[1]);
                 Integer pz = parse(fields[2]);
-                if (px != null && py != null && pz != null) {
+                boolean valid = px != null && py != null && pz != null;
+                this.invalidCorners[first ? 0 : 1] = !valid;
+                if (valid) {
                     BlockPos pos = new BlockPos(px, py, pz);
                     if (first) {
                         box.setCorner1(pos);
@@ -335,9 +368,12 @@ final class AreaView extends TabView {
                     }
                     selection.notifyChanged();
                 }
+                disarmOverwrite();
+                updateSave();
             });
         }
-        FlatButton here = add(FlatButton.secondary(x + (cell + Theme.GAP) * 3, y, this.detailWidth - (cell + Theme.GAP) * 3,
+        int hereX = x + (cell + CORNER_GAP) * 3;
+        FlatButton here = add(FlatButton.secondary(hereX, y, x + this.detailWidth - hereX,
                 tr("litematicaplus.area.here"), button -> {
                     if (this.minecraft.player != null) {
                         selection.setCorner(first, this.minecraft.player.blockPosition());
@@ -386,7 +422,8 @@ final class AreaView extends TabView {
 
     private void updateSave() {
         if (this.saveButton != null) {
-            this.saveButton.active = !this.saving && !cleanName(fileName).isEmpty()
+            this.saveButton.active = !this.saving && !this.invalidCorners[0] && !this.invalidCorners[1]
+                    && !cleanName(fileName).isEmpty()
                     && !SelectionManager.get().completeBoxes().isEmpty() && this.minecraft.level != null;
         }
     }
@@ -398,8 +435,9 @@ final class AreaView extends TabView {
 
     private void save() {
         String name = cleanName(fileName);
+        int selectedBoxes = SelectionManager.get().boxes().size();
         List<SchematicCapture.Box> boxes = SchematicCapture.freeze(SelectionManager.get().completeBoxes());
-        if (name.isEmpty() || boxes.isEmpty() || this.minecraft.level == null) {
+        if (this.invalidCorners[0] || this.invalidCorners[1] || name.isEmpty() || boxes.isEmpty() || this.minecraft.level == null) {
             setStatus(tr("litematicaplus.area.error_nothing"), Theme.DANGER);
             return;
         }
@@ -438,15 +476,14 @@ final class AreaView extends TabView {
                         SchematicIo.write(target, trim ? SchematicTrim.trim(result.schematic()) : result.schematic());
                         long blocks = result.schematic().metadata().totalBlocks;
                         this.minecraft.execute(() -> PlacementManager.get().invalidate(target));
-                        if (result.unloadedChunks() > 0) {
-                            finish(tr("litematicaplus.area.saved_partial", blocks, target.getFileName().toString(),
-                                    result.unloadedChunks()), Theme.WARNING);
-                        } else if (result.voxyChunks() > 0) {
-                            finish(tr("litematicaplus.area.saved_voxy", blocks, target.getFileName().toString(),
-                                    result.voxyChunks()), Theme.SUCCESS);
-                        } else {
-                            finish(tr("litematicaplus.area.saved", blocks, target.getFileName().toString()), Theme.SUCCESS);
-                        }
+                        String file = target.getFileName().toString();
+                        Component saved = result.unloadedChunks() > 0
+                                ? tr("litematicaplus.area.saved_partial", blocks, file, result.unloadedChunks())
+                                : result.voxyChunks() > 0 ? tr("litematicaplus.area.saved_voxy", blocks, file, result.voxyChunks())
+                                : tr("litematicaplus.area.saved", blocks, file);
+                        boolean complete = result.unloadedChunks() == 0 && result.voxyChunks() == 0 && boxes.size() == selectedBoxes;
+                        finish(tr("litematicaplus.area.coverage", boxes.size(), selectedBoxes, saved),
+                                complete ? Theme.SUCCESS : Theme.WARNING);
                     } catch (Throwable exception) {
                         LitematicaPlusClient.LOGGER.error("Could not save schematic {}", target, exception);
                         finish(tr("litematicaplus.area.error_write", Notify.describe(exception)), Theme.DANGER);
@@ -463,6 +500,7 @@ final class AreaView extends TabView {
             this.saving = false;
             setStatus(message, color);
             updateSave();
+            Notify.chat(message.copy().withColor(color & 0xFFFFFF));
         });
     }
 
@@ -494,9 +532,18 @@ final class AreaView extends TabView {
     @Override
     void extract(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         if (this.cornerTop > 0) {
-            Ui.label(graphics, this.font, tr("litematicaplus.area.corner_first"), this.detailX, this.cornerTop + 1);
-            Ui.label(graphics, this.font, tr("litematicaplus.area.corner_second"), this.detailX,
-                    this.cornerTop + 12 + Theme.CONTROL_HEIGHT + 2);
+            int cell = cornerCell();
+            int hereX = this.detailX + 3 * (cell + CORNER_GAP);
+            for (int row = 0; row < 2; row++) {
+                int y = this.cornerTop + 3 + row * (CORNER_HEADER + Theme.CONTROL_HEIGHT + 2);
+                for (int axis = 0; axis < 3; axis++) {
+                    int center = this.detailX + axis * (cell + CORNER_GAP) + cell / 2;
+                    graphics.centeredText(this.font, "XYZ".substring(axis, axis + 1), center, y, Theme.TEXT_BRIGHT);
+                }
+                Component title = tr(row == 0 ? "litematicaplus.area.corner_first" : "litematicaplus.area.corner_second");
+                String shown = this.font.width(title) <= cell ? title.getString() : "#" + (row + 1);
+                graphics.centeredText(this.font, shown, hereX + cell / 2, y, Theme.TEXT_BRIGHT);
+            }
         } else {
             int y = this.top + 2;
             int limit = (this.axiomTop > 0 ? this.axiomTop : this.placeTop > 0 ? this.placeTop : this.saveTop) - 14;
@@ -528,7 +575,7 @@ final class AreaView extends TabView {
         }
         Ui.label(graphics, this.font, tr("litematicaplus.area.save_label"), this.detailX, this.saveTop);
         int statusY = this.top + this.height - Theme.CONTROL_HEIGHT + 1;
-        int statusWidth = this.detailWidth - Math.min(110, this.detailWidth / 3) - 8;
+        int statusWidth = this.detailWidth - this.saveButton.getWidth() - 8;
         if (this.status.getString().isEmpty() && this.missingChunks > 0L && !this.saving) {
             boolean voxy = LitematicaPlusConfig.current().useWorldCache && org.lts.litematicaplus.world.WorldCache.available();
             Ui.wrapped(graphics, this.font, tr(voxy ? "litematicaplus.area.unloaded_voxy" : "litematicaplus.area.unloaded_warning",
