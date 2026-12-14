@@ -7,21 +7,18 @@ import com.google.gson.reflect.TypeToken;
 import java.io.IOException;
 import java.io.Reader;
 import java.lang.reflect.Type;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryNotEmptyException;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.regex.Pattern;
 import net.fabricmc.loader.api.FabricLoader;
 import org.lts.litematicaplus.util.AtomicFilePersistence;
 
@@ -30,6 +27,7 @@ public final class SchematicTrash {
     private static final long DAY_MS = 24L * 60L * 60L * 1000L;
     private static final String INDEX = "index.json";
     private static final int MAX_SUFFIX = 999;
+    private static final Pattern SLOT = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(-[0-9]{1,3})?");
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
             .withZone(ZoneId.systemDefault());
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
@@ -84,8 +82,12 @@ public final class SchematicTrash {
         load();
         List<Item> present = new ArrayList<>();
         for (Item item : this.items) {
-            if (Files.exists(stored(item))) {
-                present.add(item);
+            try {
+                if (Files.isRegularFile(checkedFile(item), LinkOption.NOFOLLOW_LINKS)) {
+                    present.add(item);
+                }
+            } catch (IOException ignored) {
+                // Inaccessible entries must not be offered for deletion.
             }
         }
         present.sort(Comparator.comparingLong((Item item) -> item.deletedAt).reversed());
@@ -102,8 +104,8 @@ public final class SchematicTrash {
 
     public synchronized Item trash(Path file, long now) throws IOException {
         load();
-        if (!Files.isRegularFile(file)) {
-            throw new IOException("Not a file: " + file);
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || !SchematicIo.isSupported(file)) {
+            throw new IOException("Not a regular schematic: " + file);
         }
         String base = STAMP.format(Instant.ofEpochMilli(now));
         String id = base;
@@ -114,23 +116,36 @@ public final class SchematicTrash {
             id = base + "-" + suffix;
         }
         Path folder = this.root.resolve(id);
-        Files.createDirectories(folder);
+        Files.createDirectories(this.root);
+        Files.createDirectory(folder);
         Item item = new Item();
         item.id = id;
         item.name = file.getFileName().toString();
         item.original = file.toAbsolutePath().normalize().toString();
         item.deletedAt = now;
         item.size = Files.size(file);
-        move(file, folder.resolve(item.name));
         this.items.add(item);
-        save();
-        return item;
+        try {
+            // Reserve the index row first: a failed write must never strand the source.
+            save();
+            Files.move(file, folder.resolve(item.name));
+            return item;
+        } catch (IOException failure) {
+            this.items.remove(item);
+            try {
+                removeEmptyFolder(folder);
+            } catch (IOException cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
     }
 
     public synchronized Path restore(Item item, Path fallbackFolder) throws IOException {
         load();
-        Path source = stored(item);
-        if (!Files.isRegularFile(source)) {
+        requireCurrent(item);
+        Path source = checkedFile(item);
+        if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Missing in the trash: " + source);
         }
         Path original = item.originalPath();
@@ -138,25 +153,29 @@ public final class SchematicTrash {
                 ? original.getParent() : fallbackFolder;
         Files.createDirectories(folder);
         Path target = free(folder.resolve(item.name));
-        move(source, target);
-        forget(item);
+        Files.move(source, target);
+        removeEmptyFolder(source.getParent());
+        this.items.remove(item);
+        save();
         return target;
     }
 
     public synchronized void deleteForever(Item item) throws IOException {
         load();
-        removeFolder(this.root.resolve(item.id));
-        forget(item);
+        requireCurrent(item);
+        removeFile(item);
+        this.items.remove(item);
+        save();
     }
 
     public synchronized int empty() throws IOException {
         load();
         int removed = 0;
         for (Item item : List.copyOf(this.items)) {
-            removeFolder(this.root.resolve(item.id));
+            removeFile(item);
+            this.items.remove(item);
             removed++;
         }
-        this.items.clear();
         save();
         return removed;
     }
@@ -165,14 +184,14 @@ public final class SchematicTrash {
         load();
         int removed = 0;
         for (Item item : List.copyOf(this.items)) {
-            if (item.expiresAt() <= now || !Files.exists(stored(item))) {
-                try {
-                    removeFolder(this.root.resolve(item.id));
+            try {
+                if (item.expiresAt() <= now || Files.notExists(checkedFile(item), LinkOption.NOFOLLOW_LINKS)) {
+                    removeFile(item);
                     this.items.remove(item);
                     removed++;
-                } catch (IOException exception) {
-                    continue;
                 }
+            } catch (IOException ignored) {
+                // Retry inaccessible entries later.
             }
         }
         if (removed > 0) {
@@ -211,44 +230,56 @@ public final class SchematicTrash {
         return false;
     }
 
-    private void forget(Item item) throws IOException {
-        this.items.removeIf(other -> other.id.equals(item.id));
-        removeFolder(this.root.resolve(item.id));
-        save();
-    }
-
-    private static void move(Path from, Path to) throws IOException {
+    private static boolean valid(Item item) {
+        if (item == null || item.id == null || !SLOT.matcher(item.id).matches() || item.name == null
+                || item.name.isBlank() || item.name.contains("/") || item.name.contains("\\")) {
+            return false;
+        }
         try {
-            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException exception) {
-            Files.move(from, to);
-        } catch (IOException exception) {
-            Files.copy(from, to, StandardCopyOption.COPY_ATTRIBUTES);
-            Files.delete(from);
+            Path name = Path.of(item.name);
+            return name.getRoot() == null && SchematicIo.isSupported(name);
+        } catch (InvalidPathException exception) {
+            return false;
         }
     }
 
-    private static void removeFolder(Path folder) throws IOException {
-        if (!Files.exists(folder)) {
-            return;
+    private void requireCurrent(Item item) throws IOException {
+        if (!this.items.contains(item)) {
+            throw new IOException("Stale trash item");
         }
-        Files.walkFileTree(folder, new SimpleFileVisitor<>() {
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-                Files.delete(file);
-                return FileVisitResult.CONTINUE;
-            }
+    }
 
-            @Override
-            public FileVisitResult postVisitDirectory(Path directory, IOException error) throws IOException {
-                try {
-                    Files.delete(directory);
-                } catch (DirectoryNotEmptyException exception) {
-                    return FileVisitResult.CONTINUE;
-                }
-                return FileVisitResult.CONTINUE;
+    private Path checkedFile(Item item) throws IOException {
+        if (!valid(item)) {
+            throw new IOException("Invalid trash item");
+        }
+        Path file = stored(item);
+        Path folder = file.getParent();
+        if (!Files.notExists(folder, LinkOption.NOFOLLOW_LINKS)
+                && (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)
+                || !folder.toRealPath().equals(this.root.toRealPath().resolve(item.id)))) {
+            throw new IOException("Invalid trash folder: " + folder);
+        }
+        return file;
+    }
+
+    private void removeFile(Item item) throws IOException {
+        Path file = checkedFile(item);
+        if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Not a regular file: " + file);
             }
-        });
+            Files.delete(file);
+        }
+        removeEmptyFolder(file.getParent());
+    }
+
+    private static void removeEmptyFolder(Path folder) throws IOException {
+        try {
+            Files.deleteIfExists(folder);
+        } catch (DirectoryNotEmptyException ignored) {
+            // Other files are not ours to delete.
+        }
     }
 
     private void load() {
@@ -264,8 +295,7 @@ public final class SchematicTrash {
             List<Item> read = GSON.fromJson(reader, LIST);
             if (read != null) {
                 for (Item item : read) {
-                    if (item != null && item.id != null && !item.id.isBlank() && item.name != null && !item.name.isBlank()
-                            && !item.id.contains("..") && !item.name.contains("/") && !item.name.contains("\\")) {
+                    if (valid(item) && !contains(item.id)) {
                         item.original = item.original == null ? "" : item.original;
                         this.items.add(item);
                     }
