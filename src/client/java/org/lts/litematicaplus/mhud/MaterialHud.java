@@ -267,14 +267,18 @@ public final class MaterialHud {
                     next.x = x;
                     next.y = y;
                 }), new HudLayoutScreen.Panel() {
+                    private int renderedWidth = 138;
+
                     @Override
                     public int width() {
-                        return Math.max(60, HudPanel.width(Minecraft.getInstance().font, view()));
+                        return this.renderedWidth;
                     }
 
                     @Override
                     public int render(GuiGraphicsExtractor graphics, float fractionX, float fractionY) {
-                        return renderFree(graphics, fractionX, fractionY);
+                        var bounds = HudPanel.drawFree(graphics, minecraft.font, state, fractionX, fractionY);
+                        this.renderedWidth = bounds.width();
+                        return bounds.height();
                     }
                 }));
     }
@@ -397,9 +401,10 @@ public final class MaterialHud {
         }
         List<MaterialList.Entry> all = MaterialList.compute(runtime, minecraft.player.getInventory(),
                 config.sortByName ? MaterialList.Sort.NAME : MaterialList.Sort.MISSING);
+        Set<Item> hidden = InfoHud.hiddenMaterials(runtime);
         List<MaterialList.Entry> shown = new ArrayList<>();
         for (MaterialList.Entry entry : all) {
-            if (entry.marked() || config.onlyMissing && entry.missing() <= 0L) {
+            if (entry.marked() || hidden.contains(entry.item()) || config.onlyMissing && entry.missing() <= 0L) {
                 continue;
             }
             shown.add(entry);
@@ -457,21 +462,7 @@ public final class MaterialHud {
             return;
         }
         MaterialHudConfig config = MaterialHudConfig.current();
-        renderFree(graphics, config.x, config.y);
-    }
-
-    private static int renderFree(GuiGraphicsExtractor graphics, float fractionX, float fractionY) {
-        Minecraft minecraft = Minecraft.getInstance();
-        State view = state;
-        float scale = MaterialHudConfig.current().scalePercent / 100.0F;
-        int width = Math.round(HudPanel.width(minecraft.font, view) * scale);
-        int height = Math.round(HudPanel.height(minecraft.font, view) * scale);
-        int screenWidth = minecraft.getWindow().getGuiScaledWidth();
-        int screenHeight = minecraft.getWindow().getGuiScaledHeight();
-        int x = InfoHud.left(screenWidth, width, fractionX);
-        int y = InfoHud.top(screenHeight, height, fractionY);
-        HudPanel.draw(graphics, minecraft.font, view, x, y, scale);
-        return height;
+        HudPanel.drawFree(graphics, minecraft.font, state, config.x, config.y);
     }
 
     private static void afterInit(Minecraft client, Screen screen, int width, int height) {
@@ -532,7 +523,8 @@ public final class MaterialHud {
 
     private static Dock dockOf(AbstractContainerScreen<?> screen) {
         MaterialHudConfig config = MaterialHudConfig.current();
-        if (!enabled() || !config.besideContainer || !config.panelVisible || !visible()) {
+        if (!enabled() || !config.besideContainer || !config.panelVisible || !visible()
+                || !state.pinned() && PlacementManager.get().visibleSelection() == null) {
             return null;
         }
         Minecraft minecraft = Minecraft.getInstance();
