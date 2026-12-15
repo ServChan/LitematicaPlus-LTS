@@ -16,9 +16,23 @@ class LitematicaPlusConfigTest {
     void missingFileYieldsDefaults(@TempDir Path directory) {
         LitematicaPlusConfig config = LitematicaPlusConfig.load(directory.resolve("absent.json"));
         assertTrue(config.renderEnabled);
+        assertFalse(config.easyPlaceStripLogs);
         assertEquals("minecraft:stick", config.toolItem);
         assertEquals("schematics", config.schematicsDirectory);
         assertEquals(LitematicaPlusConfig.PasteReplace.ALL, config.pasteReplace);
+    }
+
+    @Test
+    void existingProfilesNeedAnExplicitOptInToStripLogs(@TempDir Path directory) throws IOException {
+        Path file = directory.resolve("config.json");
+        Files.writeString(file, """
+                {"easyPlaceEnabled":true, "easyPlaceFinishStates":true}
+                """);
+        LitematicaPlusConfig profile = LitematicaPlusConfig.load(file);
+        assertFalse(profile.easyPlaceStripLogs);
+        profile.easyPlaceStripLogs = true;
+        LitematicaPlusConfig.writeAtomically(file, profile, true);
+        assertTrue(LitematicaPlusConfig.load(file).easyPlaceStripLogs);
     }
 
     @Test

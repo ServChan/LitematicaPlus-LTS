@@ -362,6 +362,8 @@ If the server rejects placements: use the **Safe** pace, turn off air clicks, st
 
 ### Finishing states
 
+**Strip logs** is a separate Easy Place setting. When you run out of stripped blocks, aim at an empty schematic cell and right-click. Keep the matching raw block and an axe with durability to spare in your inventory. Easy Place aligns the block to the schematic and waits for server confirmation before stripping it. Logs, wood, stems, hyphae and bamboo blocks are supported. Changing slots or opening a menu between actions may leave a raw block in place. Existing blocks are never stripped.
+
 With **Finish block states** the mod makes extra clicks after placing: repeater delay, comparator mode, lever, open trapdoors, doors and gates, double slabs, candles, snow layers, a flower in a pot, a candle on a cake, an eye in an end portal frame, respawn anchor charge, note pitch (note blocks have a click queue with a progress line on the HUD). Sign text (the front side, plain text) comes from the schematic, and crafter slots are disabled as saved.
 
 - **Light and put out candles and campfires** — flint and steel or a fire charge lights them, a shovel puts out a campfire, an empty hand puts out a candle.
@@ -763,6 +765,7 @@ In the tables: name in the menu / key in `config/litematicaplus.json` / default.
 | Only exact orientation / `easyPlaceStrictOrientation` | On | Skip a block with no exact option |
 | Hidden-face and air clicks / `easyPlaceAirPlacement` | On | For blocks without support |
 | **Finishing blocks** | | |
+| Strip logs / `easyPlaceStripLogs` | Off | Use an axe once placement has been confirmed |
 | Finish block states / `easyPlaceFinishStates` | On | Extra clicks after placing |
 | Light and put out candles and campfires / `easyPlaceIgnite` | On | |
 | Waterlog blocks with a bucket / `easyPlaceWaterlog` | Off | |

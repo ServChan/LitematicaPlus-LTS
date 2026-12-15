@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.BlockTransformer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.util.RandomSource;
@@ -130,11 +131,12 @@ public final class StripLogs {
     }
 
     private static boolean usableAxe(ItemStack stack) {
-        if (!stack.is(ItemTags.AXES) || stack.isDamageableItem() && stack.getMaxDamage() - stack.getDamageValue() <= 1) {
+        if (!stack.is(ItemTags.AXES) || stack.isStackable()
+                || stack.isDamageableItem() && stack.getMaxDamage() - stack.getDamageValue() <= 1) {
             return false;
         }
         var transformer = stack.get(DataComponents.BLOCK_TRANSFORMER);
-        return transformer != null && transformer.is(BlockTransformers.AXE);
+        return transformer != null && transformer.isBound() && transformer.is(BlockTransformers.AXE);
     }
 
     static boolean hasMaterials(LocalPlayer player, BlockState raw, LitematicaPlusConfig config) {
@@ -156,7 +158,8 @@ public final class StripLogs {
                 && !LookLock.locked() && !ToolController.get().holdingTool(minecraft)
                 && player.containerMenu == player.inventoryMenu && player.inventoryMenu.getCarried().isEmpty()
                 && (!player.getOffhandItem().has(DataComponents.BLOCKS_ATTACKS) || player.isSecondaryUseActive())
-                && level.isInWorldBounds(pos) && level.hasChunkAt(pos) && level.mayInteract(player, pos)
+                && level.isInWorldBounds(pos) && level.isLoaded(pos) && level.getWorldBorder().isWithinBounds(pos)
+                && level.mayInteract(player, pos)
                 && player.isWithinBlockInteractionRange(pos, 0.0);
     }
 
@@ -213,10 +216,15 @@ public final class StripLogs {
             if (entry.disallowedFaces().contains(hit.getDirection())) {
                 continue;
             }
-            BlockState result = entry.blockStateProvider().value().getOptionalState(p.level(), RandomSource.create(0L), p.pos());
+            BlockState result = entry.blockStateProvider().value()
+                    .getOptionalState(p.level(), RandomSource.create(0L), p.pos());
             if (result != null) {
-                return result == p.target() && !entry.consumeOnUse() && !entry.updateFromNeighbors()
-                        && (!p.axe().isDamageableItem() || entry.itemDamagePerUse() < p.axe().getMaxDamage() - p.axe().getDamageValue());
+                if (entry.updateFromNeighbors()) {
+                    result = Block.updateFromNeighbourShapes(result, p.level(), p.pos());
+                }
+                return result == p.target() && entry.transformType() == BlockTransformer.TransformType.SINGLE_BLOCK
+                        && (!p.axe().isDamageableItem()
+                            || entry.itemDamagePerUse() < p.axe().getMaxDamage() - p.axe().getDamageValue());
             }
         }
         return false;
