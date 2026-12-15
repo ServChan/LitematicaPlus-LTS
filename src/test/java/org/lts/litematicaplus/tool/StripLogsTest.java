@@ -6,7 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -49,6 +53,9 @@ class StripLogsTest {
         confirmation.observe(raw, raw, false);
         assertFalse(confirmation.ready());
         confirmation.observe(raw, raw, true);
+        assertFalse(confirmation.ready());
+        ItemStack remaining = new ItemStack(Holder.direct(Items.OAK_LOG, DataComponentMap.EMPTY), 2);
+        confirmation.inventory(remaining, remaining.copy());
         assertTrue(confirmation.ready());
         confirmation.observe(raw, raw.setValue(BlockStateProperties.AXIS, Direction.Axis.X), false);
         confirmation.observe(raw, raw, true);
@@ -57,6 +64,19 @@ class StripLogsTest {
         StripLogs.Confirmation denied = new StripLogs.Confirmation();
         denied.observe(raw, Blocks.AIR.defaultBlockState(), true);
         denied.observe(raw, raw, false);
+        denied.inventory(remaining, remaining.copy());
         assertFalse(denied.ready());
+
+        StripLogs.Confirmation wrongCount = new StripLogs.Confirmation();
+        wrongCount.inventory(remaining, remaining.copyWithCount(3));
+        wrongCount.observe(raw, raw, true);
+        wrongCount.inventory(remaining, remaining.copy());
+        assertFalse(wrongCount.ready());
+
+        StripLogs.Confirmation last = new StripLogs.Confirmation();
+        last.inventory(ItemStack.EMPTY, ItemStack.EMPTY);
+        assertFalse(last.ready());
+        last.observe(raw, raw, true);
+        assertTrue(last.ready());
     }
 }

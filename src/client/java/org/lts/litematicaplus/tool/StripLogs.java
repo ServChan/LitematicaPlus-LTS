@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.BlockTransformer;
@@ -14,6 +15,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.BlockTransformers;
 import net.minecraft.world.level.ClipContext;
@@ -64,12 +66,49 @@ public final class StripLogs {
     }
 
     private record Pending(LocalPlayer player, ClientLevel level, PlacementVolume volume, BlockPos pos,
-            BlockState target, BlockState raw, int selected, ItemStack held, ItemStack offhand, int logSlot,
-            ItemStack remaining, int axeSlot, ItemStack axe, long deadline, Confirmation confirmation) {
+            BlockState target, BlockState raw, int selected, ItemStack held, ItemStack offhand, Supply supply,
+            int axeSlot, ItemStack axe, long deadline, Confirmation confirmation) {
+    }
+
+    private record Supply(int source, int hotbar, ItemStack original, ItemStack remaining) {
+        boolean reserve(Minecraft minecraft) {
+            LocalPlayer player = minecraft.player;
+            if (source != hotbar) {
+                minecraft.gameMode.handleContainerInput(player.inventoryMenu.containerId, source, hotbar,
+                        ContainerInput.SWAP, player);
+            }
+            return ItemStack.matches(original, player.getInventory().getItem(hotbar)) && sourceFree(player.getInventory());
+        }
+
+        boolean sourceFree(Inventory inventory) {
+            return source == hotbar || inventory.getItem(source).isEmpty();
+        }
+
+        boolean restore(Minecraft minecraft, LocalPlayer player, int previous) {
+            if (source == hotbar) {
+                return true;
+            }
+            Inventory inventory = player.getInventory();
+            ItemStack current = inventory.getItem(hotbar);
+            if (minecraft.player != player || minecraft.gameMode == null || player.containerMenu != player.inventoryMenu
+                    || !player.inventoryMenu.getCarried().isEmpty() || !sourceFree(inventory)
+                    || InventoryLocks.locked(source) || InventoryLocks.locked(hotbar)
+                    || LitematicaPlusConfig.current().hotbarSlotLocked(hotbar)
+                    || inventory.getSelectedSlot() == hotbar && previous != hotbar
+                    || !ItemStack.matches(current, remaining) && !ItemStack.matches(current, original)) {
+                return false;
+            }
+            if (!current.isEmpty()) {
+                minecraft.gameMode.handleContainerInput(player.inventoryMenu.containerId, source, hotbar,
+                        ContainerInput.SWAP, player);
+            }
+            return inventory.getItem(hotbar).isEmpty();
+        }
     }
 
     static final class Confirmation {
         private boolean acknowledged;
+        private boolean consumed;
         private boolean invalid;
 
         void observe(BlockState expected, BlockState state, boolean predictionEnded) {
@@ -77,8 +116,13 @@ public final class StripLogs {
             acknowledged |= predictionEnded;
         }
 
+        void inventory(ItemStack remaining, ItemStack received) {
+            invalid |= !ItemStack.matches(remaining, received);
+            consumed = true;
+        }
+
         boolean ready() {
-            return acknowledged && !invalid;
+            return acknowledged && consumed && !invalid;
         }
     }
 
@@ -93,8 +137,24 @@ public final class StripLogs {
     }
 
     static void clear() {
-        pending = null;
+        if (pending != null) {
+            release(Minecraft.getInstance());
+        }
         waitForRelease = false;
+    }
+
+    private static boolean release(Minecraft minecraft) {
+        Pending p = pending;
+        pending = null;
+        return p == null || minecraft.level == p.level() && p.supply().restore(minecraft, p.player(), p.selected());
+    }
+
+    public static void verifySlot(ClientPacketListener connection, int container, int slot, ItemStack stack) {
+        Pending p = pending;
+        if (p != null && p.player().connection == connection && p.player().inventoryMenu.containerId == container
+                && slot == InventoryMenu.USE_ROW_SLOT_START + p.supply().hotbar()) {
+            p.confirmation().inventory(p.supply().remaining(), stack);
+        }
     }
 
     public static void observe(ClientLevel level, BlockPos pos, BlockState state) {
@@ -130,6 +190,19 @@ public final class StripLogs {
         return find(player, config, stack -> stack.is(raw.getBlock().asItem()) && stack.getComponentsPatch().isEmpty());
     }
 
+    private static int hotbarFor(int source, Inventory inventory, LitematicaPlusConfig config) {
+        if (source < Inventory.SELECTION_SIZE) {
+            return source;
+        }
+        for (int i = 1; i <= Inventory.SELECTION_SIZE; i++) {
+            int slot = (inventory.getSelectedSlot() + i) % Inventory.SELECTION_SIZE;
+            if (inventory.getItem(slot).isEmpty() && !config.hotbarSlotLocked(slot) && !InventoryLocks.locked(slot)) {
+                return slot;
+            }
+        }
+        return -1;
+    }
+
     private static boolean usableAxe(ItemStack stack) {
         if (!stack.is(ItemTags.AXES) || stack.isStackable()
                 || stack.isDamageableItem() && stack.getMaxDamage() - stack.getDamageValue() <= 1) {
@@ -140,7 +213,8 @@ public final class StripLogs {
     }
 
     static boolean hasMaterials(LocalPlayer player, BlockState raw, LitematicaPlusConfig config) {
-        return logSlot(player, raw, config) >= 0 && find(player, config, StripLogs::usableAxe) >= 0;
+        int source = logSlot(player, raw, config);
+        return hotbarFor(source, player.getInventory(), config) >= 0 && find(player, config, StripLogs::usableAxe) >= 0;
     }
 
     private static PlacementVolume volumeAt(BlockPos pos) {
@@ -170,26 +244,35 @@ public final class StripLogs {
         Inventory inventory = player.getInventory();
         PlacementVolume volume = volumeAt(pos);
         BlockPos clicked = plan.click().getBlockPos();
-        int log = logSlot(player, raw, config);
+        int source = logSlot(player, raw, config);
+        int log = hotbarFor(source, inventory, config);
         int axe = find(player, config, StripLogs::usableAxe);
         if (log < 0 || axe < 0 || volume == null || busy() || !allowed(minecraft, pos) || !level.getBlockState(pos).isAir()
                 || !level.mayInteract(player, clicked) || !player.isWithinBlockInteractionRange(clicked, 0.0)
                 || EasyPlace.isInteractable(level, clicked, level.getBlockState(clicked))
-                || !player.mayUseItemAt(pos, plan.click().getDirection(), inventory.getItem(log))) {
+                || !player.mayUseItemAt(pos, plan.click().getDirection(), inventory.getItem(source))) {
             return cancel(minecraft);
         }
-        ItemStack before = inventory.getItem(log);
-        ItemStack remaining = before.copyWithCount(before.getCount() - 1);
+        int selected = inventory.getSelectedSlot();
+        ItemStack before = inventory.getItem(source).copy();
+        Supply supply = new Supply(source, log, before, before.copyWithCount(before.getCount() - 1));
         ItemStack tool = inventory.getItem(axe).copy();
         EasyPlace.markPlacement(minecraft, pos);
-        if (!use(minecraft, log, plan.click()) || level.getBlockState(pos) != raw
-                || !ItemStack.matches(remaining, inventory.getItem(log)) || !ItemStack.matches(tool, inventory.getItem(axe))) {
-            return cancel(minecraft);
+        try {
+            if (!supply.reserve(minecraft) || !use(minecraft, log, plan.click()) || level.getBlockState(pos) != raw
+                    || !ItemStack.matches(supply.remaining(), inventory.getItem(log))
+                    || !ItemStack.matches(tool, inventory.getItem(axe))) {
+                return cancel(minecraft);
+            }
+            pending = new Pending(player, level, volume, pos.immutable(), target, raw, selected,
+                    player.getMainHandItem().copy(), player.getOffhandItem().copy(), supply, axe, tool,
+                    TickQueue.now() + 40 + 2L * FollowUps.latencyTicks(minecraft), new Confirmation());
+            return true;
+        } finally {
+            if (pending == null) {
+                supply.restore(minecraft, player, selected);
+            }
         }
-        pending = new Pending(player, level, volume, pos.immutable(), target, raw, inventory.getSelectedSlot(),
-                player.getMainHandItem().copy(), player.getOffhandItem().copy(), log, remaining, axe, tool,
-                TickQueue.now() + 40 + 2L * FollowUps.latencyTicks(minecraft), new Confirmation());
-        return true;
     }
 
     private static boolean unchanged(Minecraft minecraft, Pending p) {
@@ -201,7 +284,7 @@ public final class StripLogs {
                 && p.volume().stateAt(pos.getX(), pos.getY(), pos.getZ()) == p.target()
                 && p.level().getBlockState(pos) == p.raw() && inventory.getSelectedSlot() == p.selected()
                 && ItemStack.matches(player.getMainHandItem(), p.held()) && ItemStack.matches(player.getOffhandItem(), p.offhand())
-                && ItemStack.matches(inventory.getItem(p.logSlot()), p.remaining())
+                && p.supply().sourceFree(inventory) && ItemStack.matches(inventory.getItem(p.supply().hotbar()), p.supply().remaining())
                 && ItemStack.matches(inventory.getItem(p.axeSlot()), p.axe())
                 && !InventoryLocks.locked(p.axeSlot()) && !LitematicaPlusConfig.current().hotbarSlotLocked(p.axeSlot())
                 && !player.getCooldowns().isOnCooldown(p.axe()) && usableAxe(p.axe());
@@ -246,7 +329,10 @@ public final class StripLogs {
         if (!p.confirmation().ready() || EasyPlace.cooling()) {
             return true;
         }
-        pending = null;
+        if (!release(minecraft)) {
+            cancel(minecraft);
+            return true;
+        }
         BlockHitResult hit = p.level().clip(new ClipContext(p.player().getEyePosition(), Vec3.atCenterOf(p.pos()),
                 ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p.player()));
         if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(p.pos()) || hit.isInside()
@@ -262,7 +348,7 @@ public final class StripLogs {
     }
 
     private static boolean cancel(Minecraft minecraft) {
-        pending = null;
+        release(minecraft);
         waitForRelease = minecraft.options.keyUse.isDown();
         EasyPlace.diagnose(LitematicaPlusConfig.current(), "litematicaplus.message.strip_logs_canceled");
         return false;
