@@ -123,6 +123,7 @@ public final class LitematicaPlusConfig {
     public boolean easyPlaceRotationRevert = true;
     public boolean easyPlaceAllowInteraction = true;
     public boolean easyPlaceFinishStates = true;
+    public boolean easyPlaceStripLogs = false;
     public boolean easyPlaceIgnite = true;
     public boolean easyPlaceWaterlog = false;
     public boolean easyPlaceObserverDetect = false;

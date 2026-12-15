@@ -519,6 +519,7 @@ final class SettingsView extends TabView {
                 rows.add(toggle("easy_place_air", c -> c.easyPlaceAirPlacement, (c, v) -> c.easyPlaceAirPlacement = v));
                 rows.add(header("states"));
                 rows.add(toggle("easy_place_finish", c -> c.easyPlaceFinishStates, (c, v) -> c.easyPlaceFinishStates = v));
+                rows.add(toggle("easy_place_strip_logs", c -> c.easyPlaceStripLogs, (c, v) -> c.easyPlaceStripLogs = v));
                 rows.add(toggle("easy_place_ignite", c -> c.easyPlaceIgnite, (c, v) -> c.easyPlaceIgnite = v));
                 rows.add(toggle("easy_place_waterlog", c -> c.easyPlaceWaterlog, (c, v) -> c.easyPlaceWaterlog = v));
                 rows.add(toggle("easy_place_observer", c -> c.easyPlaceObserverDetect,
