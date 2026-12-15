@@ -247,7 +247,7 @@ public final class StripLogs {
         int source = logSlot(player, raw, config);
         int log = hotbarFor(source, inventory, config);
         int axe = find(player, config, StripLogs::usableAxe);
-        if (log < 0 || axe < 0 || volume == null || busy() || !allowed(minecraft, pos) || !level.getBlockState(pos).isAir()
+        if (log < 0 || axe < 0 || volume == null || busy() || !allowed(minecraft, pos) || !level.getBlockState(pos).canBeReplaced()
                 || !level.mayInteract(player, clicked) || !player.isWithinBlockInteractionRange(clicked, 0.0)
                 || EasyPlace.isInteractable(level, clicked, level.getBlockState(clicked))
                 || !player.mayUseItemAt(pos, plan.click().getDirection(), inventory.getItem(source))) {
