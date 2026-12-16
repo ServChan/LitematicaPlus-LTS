@@ -9,6 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SessionStoreTest {
     private static SessionStore.ScopeData sample() {
@@ -46,10 +48,19 @@ class SessionStoreTest {
             placement.editedCells.put("0", "minecraft:gold_block");
             scope.placements.add(placement);
         }
+        for (int i = 0; i < 300; i++) {
+            SessionStore.BoxData box = new SessionStore.BoxData();
+            box.a = new int[] {i, -60, 0};
+            scope.area.boxes.add(box);
+        }
+        scope.area.selected = 299;
         scope.selectedPlacement = scope.placements.getLast().id;
         new SessionStore(file).saveBlocking("world", scope);
         SessionStore.ScopeData restored = new SessionStore(file).scope("world");
         assertEquals(300, restored.placements.size());
+        assertEquals(300, restored.area.boxes.size());
+        assertEquals(299, restored.area.selected);
+        assertEquals(299, restored.area.boxes.getLast().a[0]);
         assertEquals(scope.selectedPlacement, restored.selectedPlacement);
         for (int i = 0; i < scope.placements.size(); i++) {
             assertEquals(scope.placements.get(i).id, restored.placements.get(i).id);
@@ -94,17 +105,31 @@ class SessionStoreTest {
         assertTrue(reopened.scope("other|minecraft:the_nether").placements.isEmpty());
     }
 
-    @Test
-    void corruptPrimaryIsRecoveredFromBackup(@TempDir Path directory) throws IOException {
+    @ParameterizedTest
+    @ValueSource(strings = {"{ not json", "{}", "{\"schemaVersion\":1,\"scopes\":null}"})
+    void corruptPrimaryIsRecoveredFromBackup(String primary, @TempDir Path directory) throws IOException {
         Path file = directory.resolve("session.json");
         SessionStore store = new SessionStore(file);
         store.saveBlocking("a", sample());
         store.saveBlocking("b", sample());
-        Files.writeString(file, "{ not json");
+        Files.writeString(file, primary);
         SessionStore reopened = new SessionStore(file);
         reopened.load();
         assertEquals(1, reopened.scope("a").placements.size());
         assertTrue(Files.isRegularFile(file.resolveSibling("session.json.corrupt")));
+    }
+
+    @Test
+    void pendingSessionIsSavedWhenTheWriteObstructionClears(@TempDir Path directory) throws IOException {
+        Path parent = directory.resolve("sessions");
+        Files.createFile(parent);
+        Path file = parent.resolve("session.json");
+        SessionStore store = new SessionStore(file);
+        store.saveBlocking("world", sample());
+        assertFalse(Files.exists(file));
+        Files.delete(parent);
+        store.flushBlocking();
+        assertEquals("Castle", new SessionStore(file).scope("world").placements.getFirst().name);
     }
 
     @Test
@@ -153,5 +178,22 @@ class SessionStoreTest {
         assertEquals(0, data.area.selected);
         assertEquals("ALL", data.layer.mode);
         assertFalse(store.readOnly());
+    }
+
+    @Test
+    void futurePlacementFormatCannotBeReplacedByOldBackup(@TempDir Path directory) throws IOException {
+        Path file = directory.resolve("session.json");
+        Path backup = directory.resolve("session.json.bak");
+        String future = "{\"schemaVersion\":2,\"scopes\":{\"world\":{\"placements\":{\"different\":true}}}}";
+        new SessionStore(backup).saveBlocking("world", sample());
+        String previous = Files.readString(backup);
+        Files.writeString(file, future);
+        SessionStore reopened = new SessionStore(file);
+        reopened.load();
+        assertTrue(reopened.readOnly());
+        reopened.saveBlocking("world", sample());
+        assertEquals(future, Files.readString(file));
+        assertEquals(previous, Files.readString(backup));
+        assertFalse(Files.exists(directory.resolve("session.json.corrupt")));
     }
 }

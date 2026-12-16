@@ -142,6 +142,14 @@ public final class GhostEngine {
         return total;
     }
 
+    public int unavailableMeshSections() {
+        int failed = 0;
+        for (PlacementRuntime runtime : this.runtimes.values()) {
+            failed += runtime.unavailableMeshes.size();
+        }
+        return failed;
+    }
+
     public long jobsStarted() {
         return this.jobsStarted;
     }
@@ -198,6 +206,16 @@ public final class GhostEngine {
             return MismatchType.NONE;
         }
         return category(runtime, x, y, z);
+    }
+
+    /** Verification of one placement, independent of the current render layer and overlap order. */
+    public MismatchType categoryAt(PlacementRuntime runtime, BlockPos pos) {
+        PlacementVolume volume = runtime == null ? null : runtime.volume();
+        if (volume == null || !runtime.hasCurrentVolume() || !runtime.placement().enabled()
+                || volume.paletteIndexAt(pos.getX(), pos.getY(), pos.getZ()) < 0) {
+            return MismatchType.NONE;
+        }
+        return category(runtime, pos.getX(), pos.getY(), pos.getZ());
     }
 
     public record GhostLookup(MismatchType type, BlockState state) {
@@ -440,7 +458,7 @@ public final class GhostEngine {
             for (SectionSlot slot : runtime.slots.values()) {
                 if (!before.agrees(next, slot.originX - 1, slot.originY - 1, slot.originZ - 1, slot.originX + 16,
                         slot.originY + 16, slot.originZ + 16)) {
-                    markDirty(runtime, slot);
+                    invalidateMesh(runtime, slot);
                 }
             }
         }
@@ -594,7 +612,7 @@ public final class GhostEngine {
                             continue;
                         }
                         ScopeTally tally = ScopeTally.compute(input.section(), solid, input.verdict(), range,
-                                slot.originX, slot.originY, slot.originZ, scratch);
+                                slot.originX, slot.originY, slot.originZ, scratch, false);
                         result[i * 2] += tally.count(MismatchType.CORRECT);
                         result[i * 2 + 1] += tally.blocks();
                     }
@@ -735,6 +753,7 @@ public final class GhostEngine {
             });
         } catch (RejectedExecutionException exception) {
             runtime.building = false;
+            placement.markBuildFailed(Notify.describe(exception));
         }
     }
 
@@ -811,6 +830,7 @@ public final class GhostEngine {
         }
         runtime.slots.clear();
         runtime.dirty.clear();
+        runtime.unavailableMeshes.clear();
         runtime.drawable.clear();
         runtime.specialSlots.clear();
         runtime.clearUrgent();
@@ -934,6 +954,20 @@ public final class GhostEngine {
         }
     }
 
+    static void invalidateMesh(PlacementRuntime runtime, SectionSlot slot) {
+        closeSlot(runtime, slot);
+        // Keep the last verification totals but reject any pending vertices from the old layer/atlas.
+        // Ordinary block updates can still present a recent snapshot to avoid starvation in active chunks.
+        slot.appliedRevision = slot.revision;
+        slot.pendingPlanes = null;
+        slot.usedPlanes = null;
+        slot.ghostBuilt = false;
+        slot.built = false;
+        slot.failures = 0;
+        runtime.unavailableMeshes.remove(slot.key);
+        markDirty(runtime, slot);
+    }
+
     private static void completeBorder(PlacementRuntime runtime, SectionSlot slot) {
         if (slot != null && slot.borderIncomplete) {
             markDirty(runtime, slot);
@@ -943,6 +977,7 @@ public final class GhostEngine {
     private static void markDirty(PlacementRuntime runtime, SectionSlot slot) {
         if (slot != null) {
             slot.revision++;
+            runtime.verificationRevision++;
             runtime.dirty.add(slot.key);
         }
     }
@@ -956,11 +991,12 @@ public final class GhostEngine {
             forgetWorld();
             markEverythingDirty();
         }
+        boolean active = current != null && minecraft.player != null && !this.runtimes.isEmpty();
+        BlockStateModelSet models = active ? refreshModels(minecraft) : null;
         drain(LitematicaPlusConfig.current().meshUploadsPerFrame);
-        if (current == null || minecraft.player == null || this.runtimes.isEmpty()) {
+        if (!active) {
             return;
         }
-        BlockStateModelSet models = refreshModels(minecraft);
         refreshOptions();
         Vec3 camera = this.cameraPosition != null ? this.cameraPosition : minecraft.player.position();
         if (this.ticks % 10L == 0L) {
@@ -979,8 +1015,10 @@ public final class GhostEngine {
                 SpecialArguments.clear();
                 for (PlacementRuntime runtime : this.runtimes.values()) {
                     computeSpecials(runtime);
+                    for (SectionSlot slot : runtime.slots.values()) {
+                        invalidateMesh(runtime, slot);
+                    }
                 }
-                markEverythingDirty();
             }
         }
         return models;
@@ -989,6 +1027,7 @@ public final class GhostEngine {
     private void forgetWorld() {
         this.changes.reset();
         for (PlacementRuntime runtime : this.runtimes.values()) {
+            runtime.unavailableMeshes.clear();
             runtime.generation++;
             if (runtime.volume != null) {
                 runtime.resetTotals(runtime.volume.palette().length);
@@ -998,6 +1037,9 @@ public final class GhostEngine {
                 slot.tally = null;
                 slot.verdictRules = -1;
                 slot.inFlight = false;
+                slot.pendingPlanes = null;
+                slot.usedPlanes = null;
+                slot.failures = 0;
                 slot.built = false;
                 slot.ghostBuilt = false;
                 slot.chunkLoaded = false;
@@ -1010,16 +1052,19 @@ public final class GhostEngine {
         }
     }
 
+    public boolean currentWorld(Minecraft minecraft) {
+        return minecraft.level != null && minecraft.level == this.level;
+    }
+
     public void frame(Minecraft minecraft, Vec3 camera) {
-        this.cameraPosition = camera;
-        LitematicaPlusConfig config = LitematicaPlusConfig.current();
-        drain(config.meshUploadsPerFrame);
-        ClientLevel current = minecraft.level;
-        if (current == null || current != this.level || minecraft.player == null || this.options == null
+        if (!currentWorld(minecraft) || minecraft.player == null || this.options == null
                 || this.modelIdentity == null || this.runtimes.isEmpty()) {
             return;
         }
-        schedule(minecraft, current, camera, refreshModels(minecraft));
+        this.cameraPosition = camera;
+        BlockStateModelSet models = refreshModels(minecraft);
+        drain(LitematicaPlusConfig.current().meshUploadsPerFrame);
+        schedule(minecraft, minecraft.level, camera, models);
     }
 
     private void refreshOptions() {
@@ -1091,7 +1136,7 @@ public final class GhostEngine {
                 long column = (long) chunkX << 32 | chunkZ & 0xFFFFFFFFL;
                 byte known = columns.get(column);
                 if (known == 0) {
-                    known = current.hasChunk(chunkX, chunkZ) ? (byte) 1 : (byte) 2;
+                    known = current.getChunkSource().hasChunk(chunkX, chunkZ) ? (byte) 1 : (byte) 2;
                     columns.put(column, known);
                 }
                 slot.chunkLoaded = known == 1;
@@ -1484,6 +1529,19 @@ public final class GhostEngine {
         }
     }
 
+    static boolean acceptMesh(PlacementRuntime runtime, SectionSlot slot, MeshResult result) {
+        if (result.generation != runtime.generation || slot == null) {
+            return false;
+        }
+        slot.inFlight = false;
+        if (result.revision == slot.revision) {
+            return true;
+        }
+        runtime.enqueueUrgent(slot.key);
+        runtime.dirty.add(slot.key);
+        return result.revision > slot.appliedRevision;
+    }
+
     public void drain(int limit) {
         int processed = 0;
         long deadline = System.nanoTime() + UPLOAD_BUDGET_NANOS;
@@ -1496,43 +1554,40 @@ public final class GhostEngine {
             PlacementRuntime runtime = entry.runtime();
             MeshResult result = entry.result();
             SectionSlot slot = runtime.slots.get(result.sectionKey);
-            if (result.generation != runtime.generation || slot == null) {
+            if (!acceptMesh(runtime, slot, result)) {
                 result.free();
                 continue;
-            }
-            slot.inFlight = false;
-            if (result.failure != null) {
-                if (this.failureLogs < MAX_FAILURE_LOGS) {
-                    this.failureLogs++;
-                    LitematicaPlusClient.LOGGER.error("Could not mesh a schematic section", result.failure);
-                }
-                result.free();
-                if (++slot.failures <= MAX_SLOT_FAILURES) {
-                    runtime.dirty.add(slot.key);
-                }
-                continue;
-            }
-            if (result.revision != slot.revision) {
-                runtime.enqueueUrgent(slot.key);
-                runtime.dirty.add(slot.key);
-                if (result.revision <= slot.appliedRevision) {
-                    result.free();
-                    continue;
-                }
             }
             try {
-                apply(runtime, slot, result);
-                slot.failures = 0;
+                if (result.verdict != null) {
+                    // Verification remains useful when geometry alone could not be built.
+                    apply(runtime, slot, result);
+                }
+                if (result.failure != null) {
+                    meshFailed(runtime, slot, "Could not mesh a schematic section", result.failure);
+                } else {
+                    slot.failures = 0;
+                    runtime.unavailableMeshes.remove(slot.key);
+                }
             } catch (RuntimeException exception) {
                 closeSlot(runtime, slot);
-                if (this.failureLogs < MAX_FAILURE_LOGS) {
-                    this.failureLogs++;
-                    LitematicaPlusClient.LOGGER.error("Could not upload a schematic section", exception);
-                }
-                if (++slot.failures <= MAX_SLOT_FAILURES) {
-                    runtime.dirty.add(slot.key);
-                }
+                meshFailed(runtime, slot, "Could not upload a schematic section", exception);
+            } finally {
+                result.free();
             }
+        }
+    }
+
+    private void meshFailed(PlacementRuntime runtime, SectionSlot slot, String message, Throwable failure) {
+        if (this.failureLogs < MAX_FAILURE_LOGS) {
+            this.failureLogs++;
+            LitematicaPlusClient.LOGGER.error(message, failure);
+        }
+        slot.ghostBuilt = false;
+        if (++slot.failures <= MAX_SLOT_FAILURES) {
+            runtime.dirty.add(slot.key);
+        } else {
+            runtime.unavailableMeshes.add(slot.key);
         }
     }
 

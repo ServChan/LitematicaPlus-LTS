@@ -1,0 +1,20 @@
+[Unit]
+Description=Delta clan hub
+After=network.target
+
+[Service]
+User=delta-hub
+Group=delta-hub
+StateDirectory=delta-hub
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/delta-hub
+ExecStart=/usr/bin/python3 -B /opt/delta-hub/server.py --db /var/lib/delta-hub/delta.sqlite3 serve --port 8765
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

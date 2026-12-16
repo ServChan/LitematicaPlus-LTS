@@ -32,6 +32,7 @@ import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import org.lts.litematicaplus.engine.PlacementRuntime;
 import org.lts.litematicaplus.mhud.SchematicEntities;
+import org.lts.litematicaplus.tool.PlacementSolver;
 import org.lts.litematicaplus.world.PlacementVolume;
 
 public final class MaterialList {
@@ -154,6 +155,45 @@ public final class MaterialList {
         if (item != Items.AIR) {
             sink.add(item, block == Blocks.TALL_SEAGRASS ? 2 : countOf(state));
         }
+        if (block == Blocks.END_PORTAL_FRAME && state.getValue(BlockStateProperties.EYE)) {
+            sink.add(Items.ENDER_EYE, 1);
+        } else if (block == Blocks.RESPAWN_ANCHOR) {
+            int charges = state.getValue(BlockStateProperties.RESPAWN_ANCHOR_CHARGES);
+            if (charges > 0) {
+                sink.add(Items.GLOWSTONE, charges);
+            }
+        }
+    }
+
+    /** Count only components already usable in the target cell. Unknown cells never call this method. */
+    public static void materialCredit(BlockState target, BlockState actual, Sink sink) {
+        Block block = target.getBlock();
+        Block present = actual.getBlock();
+        if (target.isAir() || actual.isAir()) {
+            return;
+        }
+        if (block instanceof FlowerPotBlock targetPot && present instanceof FlowerPotBlock actualPot) {
+            sink.add(Items.FLOWER_POT, 1);
+            Item flower = targetPot.getPotted().asItem();
+            if (flower != Items.AIR && flower == actualPot.getPotted().asItem()) {
+                sink.add(flower, 1);
+            }
+            return;
+        }
+        if (block instanceof CandleCakeBlock && actual.is(Blocks.CAKE)
+                && actual.getValue(BlockStateProperties.BITES) == 0) {
+            sink.add(Items.CAKE, 1);
+            return;
+        }
+        if (block != present || !PlacementSolver.orientationMatches(actual, target)
+                || countOf(actual) > countOf(target)
+                || block == Blocks.END_PORTAL_FRAME && actual.getValue(BlockStateProperties.EYE)
+                        && !target.getValue(BlockStateProperties.EYE)
+                || block == Blocks.RESPAWN_ANCHOR && actual.getValue(BlockStateProperties.RESPAWN_ANCHOR_CHARGES)
+                        > target.getValue(BlockStateProperties.RESPAWN_ANCHOR_CHARGES)) {
+            return;
+        }
+        requirements(actual, sink);
     }
 
     public static Item itemOf(BlockState state) {
@@ -213,7 +253,6 @@ public final class MaterialList {
         BlockState[] palette = volume.palette();
         long[] totals = runtime.totalByPalette();
         long[] correct = runtime.correctByPalette();
-        long[] restate = runtime.restateByPalette();
         Reference2LongOpenHashMap<Item> totalByItem = new Reference2LongOpenHashMap<>();
         Reference2LongOpenHashMap<Item> missingByItem = new Reference2LongOpenHashMap<>();
         int paletteSize = Math.min(palette.length, totals.length);
@@ -222,14 +261,15 @@ public final class MaterialList {
             if (total <= 0L) {
                 continue;
             }
-            long placed = (i < correct.length ? correct[i] : 0L)
-                    + (i < restate.length && countOf(palette[i]) <= 1 ? restate[i] : 0L);
+            long placed = i < correct.length ? correct[i] : 0L;
             long done = Math.max(0L, Math.min(total, placed));
             requirements(palette[i], (item, multiplier) -> {
                 totalByItem.addTo(item, total * multiplier);
                 missingByItem.addTo(item, (total - done) * multiplier);
             });
         }
+        runtime.creditedMaterials().forEach((item, credit) ->
+                missingByItem.put(item, Math.max(0L, missingByItem.getLong(item) - credit)));
         if (SchematicEntities.active()) {
             SchematicEntities.add(runtime, totalByItem, missingByItem);
         }

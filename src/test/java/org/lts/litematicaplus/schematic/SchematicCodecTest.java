@@ -195,6 +195,20 @@ class SchematicCodecTest {
     }
 
     @Test
+    void conversionWithUnavailableBlocksLeavesTheOriginalFileIntact(@TempDir Path directory) throws IOException {
+        Path file = directory.resolve("modded.litematic");
+        CompoundTag root = LitematicCodec.write(sample());
+        ListTag palette = root.getCompoundOrEmpty("Regions").getCompoundOrEmpty("Main").getListOrEmpty("BlockStatePalette");
+        palette.getCompoundOrEmpty(1).putString("Name", "othermod:missing_block");
+        NbtIo.writeCompressed(root, file);
+        Schematic modded = SchematicIo.read(file);
+        assertSame(Blocks.STRUCTURE_VOID.defaultBlockState(), modded.regions().get("Main").state(0, 0, 0));
+        assertThrows(IOException.class, () -> SchematicIo.write(file, modded));
+        assertEquals(1, SchematicIo.read(file).metadata().unknownStates);
+        assertEquals(root, NbtIo.readCompressed(file, net.minecraft.nbt.NbtAccounter.unlimitedHeap()));
+    }
+
+    @Test
     void blockStateTextRoundTrip() {
         BlockState stairs = Blocks.OAK_STAIRS.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST);
         assertSame(stairs, BlockStateNbt.parse(BlockStateNbt.format(stairs)));

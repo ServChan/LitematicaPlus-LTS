@@ -160,10 +160,7 @@ public final class PasteController {
     }
 
     public static boolean upToDate(PlacementRuntime runtime) {
-        PlacementVolume volume = runtime == null ? null : runtime.volume();
-        return volume != null && !runtime.building()
-                && runtime.placement().loadState() == org.lts.litematicaplus.placement.SchematicPlacement.LoadState.READY
-                && volume.layout().equals(runtime.placement().layout());
+        return runtime != null && runtime.hasCurrentVolume();
     }
 
     public static void startDelete(Minecraft minecraft, List<AreaBox> boxes) {
@@ -319,6 +316,7 @@ public final class PasteController {
         BlockState[] palette = volume.palette();
         int budget = current.direct ? DIRECT_BLOCKS_PER_TICK
                 : commandBudget(current, LitematicaPlusConfig.current().pasteCommandsPerTick, 0);
+        boolean canFill = !current.direct && !minecraft.player.connection.commandSuggestions().parse("fill", minecraft.player.connection.getSuggestionsProvider()).parseResults().getContext().getNodes().isEmpty();
         List<Operation> operations = current.direct ? new ArrayList<>() : null;
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         int scanned = 0;
@@ -330,7 +328,7 @@ public final class PasteController {
             int originZ = SectionPos.z(key) << 4;
             boolean inScope = current.layer.unrestricted() || current.layer.intersects(originX, originY, originZ,
                     originX + 15, originY + 15, originZ + 15);
-            if (section == null || !inScope || !level.hasChunk(originX >> 4, originZ >> 4)) {
+            if (section == null || !inScope || !level.getChunkSource().hasChunk(originX >> 4, originZ >> 4)) {
                 if (section != null && inScope) {
                     current.skipped += section.solidCount();
                 }
@@ -380,7 +378,7 @@ public final class PasteController {
                     continue;
                 }
                 int run = 1;
-                while ((index + run & 15) != 0 && run < 16 - (index & 15)) {
+                while (canFill && (index + run & 15) != 0 && run < 16 - (index & 15)) {
                     short next = raw[index + run];
                     if (next != value || !current.layer.contains(x + run, y, z)) {
                         break;
@@ -391,10 +389,7 @@ public final class PasteController {
                     }
                     run++;
                 }
-                String text = BlockStateNbt.format(state);
-                String command = run == 1
-                        ? "setblock " + x + " " + y + " " + z + " " + text + " strict"
-                        : "fill " + x + " " + y + " " + z + " " + (x + run - 1) + " " + y + " " + z + " " + text + " strict";
+                String command = pasteCommand(x, y, z, run, BlockStateNbt.format(state), current.replace);
                 if (command.length() <= MAX_COMMAND_LENGTH) {
                     minecraft.player.connection.sendCommand(command);
                     current.changed += run;
@@ -417,6 +412,15 @@ public final class PasteController {
         return current.keyIndex >= current.keys.length;
     }
 
+    static String pasteCommand(int x, int y, int z, int run, String block, LitematicaPlusConfig.PasteReplace replace) {
+        // The server can have received a placement since the client tested for air.
+        // Vanilla "keep" checks each destination at execution, including a batched fill.
+        String mode = replace == LitematicaPlusConfig.PasteReplace.INTO_AIR_ONLY ? " keep" : " strict";
+        return run == 1
+                ? "setblock " + x + " " + y + " " + z + " " + block + mode
+                : "fill " + x + " " + y + " " + z + " " + (x + run - 1) + " " + y + " " + z + " " + block + mode;
+    }
+
     private static boolean wanted(BlockState world, BlockState state, LitematicaPlusConfig.PasteReplace replace) {
         if (world == state) {
             return false;
@@ -431,7 +435,7 @@ public final class PasteController {
     private static boolean chunksLoaded(ClientLevel level, int[] box) {
         for (int chunkX = box[0] >> 4; chunkX <= box[3] >> 4; chunkX++) {
             for (int chunkZ = box[2] >> 4; chunkZ <= box[5] >> 4; chunkZ++) {
-                if (!level.hasChunk(chunkX, chunkZ)) {
+                if (!level.getChunkSource().hasChunk(chunkX, chunkZ)) {
                     return false;
                 }
             }
@@ -586,16 +590,26 @@ public final class PasteController {
                             failed.incrementAndGet();
                             continue;
                         }
-                        if (current != operation.state()) {
-                            level.setBlock(operation.pos(), operation.state(), PLACE_FLAGS);
+                        BlockState target = operation.state();
+                        if (owner.volume != null && !wanted(current, target, owner.replace)
+                                && !(current == target && operation.data() != null
+                                && owner.replace != LitematicaPlusConfig.PasteReplace.INTO_AIR_ONLY)) {
+                            failed.incrementAndGet();
+                            continue;
+                        }
+                        if (current != target && !level.setBlock(operation.pos(), target, PLACE_FLAGS)) {
+                            failed.incrementAndGet();
+                            continue;
                         }
                         if (operation.data() != null) {
                             BlockEntity blockEntity = level.getBlockEntity(operation.pos());
-                            if (blockEntity != null) {
-                                blockEntity.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING,
-                                        level.registryAccess(), operation.data()));
-                                blockEntity.setChanged();
+                            if (blockEntity == null || level.getBlockState(operation.pos()) != target) {
+                                failed.incrementAndGet();
+                                continue;
                             }
+                            blockEntity.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING,
+                                    level.registryAccess(), operation.data()));
+                            blockEntity.setChanged();
                         }
                     } catch (RuntimeException exception) {
                         failed.incrementAndGet();

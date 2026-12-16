@@ -3,6 +3,7 @@ package org.lts.litematicaplus.tool;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.BooleanSupplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -40,8 +41,10 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.lts.litematicaplus.LitematicaPlusConfig;
+import org.lts.litematicaplus.compat.InventoryLocks;
 import org.lts.litematicaplus.engine.GhostEngine;
 import org.lts.litematicaplus.engine.PlacementRuntime;
+import org.lts.litematicaplus.materials.MaterialList;
 import org.lts.litematicaplus.util.Notify;
 import org.lts.litematicaplus.verify.MismatchType;
 import org.lts.litematicaplus.verify.StateComparator;
@@ -54,6 +57,10 @@ public final class EasyPlace {
         FAILED
     }
 
+    private enum Source {
+        MANUAL, RETRY, PRINTER
+    }
+
     private enum Step {
         NONE,
         FOLLOW_UP,
@@ -63,6 +70,28 @@ public final class EasyPlace {
 
     private record Unsolved(BlockState target, Item item, long signature, long until) {
     }
+
+    private record ActionContext(LocalPlayer player, ClientLevel level, PlacementRuntime runtime,
+                                 PlacementVolume volume, BlockPos pos, BlockState target, Source source,
+                                 BooleanSupplier permitted) {
+        boolean valid(Minecraft minecraft) {
+            LitematicaPlusConfig config = LitematicaPlusConfig.current();
+            if (minecraft.player != player || minecraft.level != level || !TickQueue.worldReady(minecraft)
+                    || !config.renderEnabled || source != Source.PRINTER && !config.easyPlaceEnabled
+                    || !permitted.getAsBoolean() || !player.mayBuild() || player.isFallFlying() || player.isUsingItem()
+                    || player.containerMenu != player.inventoryMenu || !player.inventoryMenu.getCarried().isEmpty()
+                    || ToolController.get().holdingTool(minecraft) || !level.isLoaded(pos)
+                    || !level.getWorldBorder().isWithinBounds(pos) || !level.mayInteract(player, pos)
+                    || !player.isWithinBlockInteractionRange(pos, 0.0)) {
+                return false;
+            }
+            return runtime.hasCurrentVolume() && runtime.volume() == volume
+                    && GhostEngine.get().runtimeAt(pos.getX(), pos.getY(), pos.getZ()) == runtime
+                    && volume.stateAt(pos.getX(), pos.getY(), pos.getZ()) == target;
+        }
+    }
+
+    private static final BooleanSupplier PERMITTED = () -> true;
 
     private static final int RESTRICT_MARGIN = 2;
     private static final int POSITION_COOLDOWN_TICKS = 6;
@@ -102,6 +131,14 @@ public final class EasyPlace {
         idle = false;
         LitematicaPlusConfig config = LitematicaPlusConfig.current();
         boolean down = minecraft.options.keyUse.isDown();
+        if (StripLogs.tick(minecraft)) {
+            requested = false;
+            if (!down) {
+                sessionConsumed = false;
+                sessionPlaced = false;
+            }
+            return;
+        }
         boolean wanted = requested || down && sessionConsumed && config.easyPlaceHold;
         boolean waiting = cooling() || BreakAssist.busy(minecraft);
         boolean keep = requested && waiting && TickQueue.now() - requestedTick < REQUEST_TICKS && active(config)
@@ -119,6 +156,7 @@ public final class EasyPlace {
     }
 
     public static void dropRequest() {
+        StripLogs.clear();
         requested = false;
     }
 
@@ -134,7 +172,7 @@ public final class EasyPlace {
         GhostRaycast.Hit hit = findTarget(minecraft);
         if (hit != null) {
             sessionPlaced = true;
-            attempt(minecraft, hit, config, true);
+            attempt(minecraft, hit, config, Source.MANUAL);
         }
     }
 
@@ -149,6 +187,7 @@ public final class EasyPlace {
         LookLock.clear();
         NoteTuner.clear();
         FollowUps.clear();
+        StripLogs.clear();
         BreakAssist.clear();
         BlockEntityAssist.clear();
         EntityAssist.clear();
@@ -189,10 +228,13 @@ public final class EasyPlace {
         }
         if (player.isFallFlying()) {
             sessionConsumed = false;
-            return config.placementRestriction && restricted(minecraft, 0);
+            return restricted(minecraft, Guard.select(config, false));
         }
         if (!active(config)) {
-            return config.placementRestriction && restricted(minecraft, 0);
+            return restricted(minecraft, Guard.select(config, false));
+        }
+        if (StripLogs.busy()) {
+            return true;
         }
         if (config.easyPlaceAllowInteraction && !sessionConsumed && interacting(minecraft) && !itemStateAimed(minecraft)) {
             return false;
@@ -211,7 +253,7 @@ public final class EasyPlace {
         if (interacting(minecraft)) {
             return !config.easyPlaceAllowInteraction && insideAnyPlacement(((BlockHitResult) minecraft.hitResult).getBlockPos());
         }
-        return (config.easyPlaceRestrictArea || config.placementRestriction) && restricted(minecraft, RESTRICT_MARGIN);
+        return restricted(minecraft, Guard.select(config, true));
     }
 
     public static boolean onPick(Minecraft minecraft) {
@@ -235,48 +277,53 @@ public final class EasyPlace {
     public static GhostRaycast.Hit findTarget(Minecraft minecraft) {
         LitematicaPlusConfig config = LitematicaPlusConfig.current();
         return GhostRaycast.tracePreferred(minecraft, hit -> {
-            Step step = actionableStep(minecraft, hit, config);
+            Step step = actionableStep(minecraft, hit, config, Source.MANUAL);
             if (step == Step.NONE) {
                 return GhostRaycast.Priority.SKIP;
             }
-            return step == Step.PLACE && resolveItem(minecraft, hit.state(), config) == Items.AIR
+            return step == Step.PLACE && resolveItem(minecraft, hit.state(), config, Source.MANUAL) == Items.AIR
                     ? GhostRaycast.Priority.FALLBACK : GhostRaycast.Priority.PREFERRED;
         });
     }
 
-    private static Step actionableStep(Minecraft minecraft, GhostRaycast.Hit hit, LitematicaPlusConfig config) {
+    private static Step actionableStep(Minecraft minecraft, GhostRaycast.Hit hit, LitematicaPlusConfig config,
+            Source source) {
         ClientLevel level = minecraft.level;
         if (level == null || recentlyClicked(hit.pos()) || BreakAssist.clearing(hit.pos())) {
             return Step.NONE;
         }
-        return classify(minecraft, level, hit.pos(), hit.state(), level.getBlockState(hit.pos()), config);
+        return classify(minecraft, level, hit.pos(), hit.state(), level.getBlockState(hit.pos()), config, source);
     }
 
     private static Step classify(Minecraft minecraft, ClientLevel level, BlockPos pos, BlockState target, BlockState world,
-            LitematicaPlusConfig config) {
+            LitematicaPlusConfig config, Source source) {
+        // StripLogs never modifies a pre-existing donor log. This is not a
+        // blanket prohibition on replacing another wrong block with a ready item.
+        if (source != Source.PRINTER && config.easyPlaceStripLogs && !world.canBeReplaced()) {
+            BlockState raw = StripLogs.rawState(target);
+            if (raw != null && raw.getBlock() == world.getBlock()) {
+                return Step.NONE;
+            }
+        }
         if (config.easyPlaceFinishStates && FollowUps.next(level, pos, target, world).kind() != FollowUps.Kind.NONE) {
             return FollowUps.busy(pos) || NoteTuner.isTuning(pos) ? Step.NONE : Step.FOLLOW_UP;
+        }
+        // Never start destruction for a state which cannot be placed on its
+        // own (e.g. piston head, upper door, head of a bed).
+        Item item = InventoryHelper.itemFor(target);
+        if (!(item instanceof BlockItem) || item == Items.LILY_PAD
+                || target.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                && target.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER
+                || target.hasProperty(BlockStateProperties.BED_PART)
+                && target.getValue(BlockStateProperties.BED_PART) == BedPart.HEAD
+                || !supported(level, pos, target)) {
+            return Step.NONE;
         }
         if (!world.canBeReplaced()) {
             return BreakAssist.eligible(level, pos, world, target, config) ? Step.BREAK : Step.NONE;
         }
         BlockState base = PlacementSolver.baseState(target);
         if (world.getBlock() == base.getBlock()) {
-            return Step.NONE;
-        }
-        Item item = InventoryHelper.itemFor(target);
-        if (!(item instanceof BlockItem) || item == Items.LILY_PAD) {
-            return Step.NONE;
-        }
-        if (target.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
-                && target.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER) {
-            return Step.NONE;
-        }
-        if (target.hasProperty(BlockStateProperties.BED_PART)
-                && target.getValue(BlockStateProperties.BED_PART) == BedPart.HEAD) {
-            return Step.NONE;
-        }
-        if (!supported(level, pos, target)) {
             return Step.NONE;
         }
         return level.isUnobstructed(base, pos, CollisionContext.placementContext(minecraft.player))
@@ -326,8 +373,11 @@ public final class EasyPlace {
         if (target == null || target.isAir()) {
             return false;
         }
-        FollowUps.Kind kind = FollowUps.next(minecraft.level, pos, target, minecraft.level.getBlockState(pos)).kind();
-        return kind == FollowUps.Kind.IGNITE || kind == FollowUps.Kind.DOUSE || kind == FollowUps.Kind.BUCKET;
+        FollowUps.Action action = FollowUps.next(minecraft.level, pos, target, minecraft.level.getBlockState(pos));
+        FollowUps.Kind kind = action.kind();
+        return kind == FollowUps.Kind.IGNITE || kind == FollowUps.Kind.DOUSE || kind == FollowUps.Kind.BUCKET
+                || kind == FollowUps.Kind.USE_ITEM && action.item() == Items.GLOWSTONE
+                && target.getBlock() instanceof RespawnAnchorBlock;
     }
 
     private static boolean insideAnyPlacement(BlockPos pos) {
@@ -341,14 +391,18 @@ public final class EasyPlace {
     }
 
     public static boolean ready(Minecraft minecraft) {
-        return TickQueue.worldReady(minecraft) && !cooling() && !BreakAssist.busy(minecraft)
+        return TickQueue.worldReady(minecraft) && !cooling() && !StripLogs.busy() && !BreakAssist.busy(minecraft)
                 && !ToolController.get().holdingTool(minecraft);
     }
 
     public static Outcome actAt(Minecraft minecraft, BlockPos pos) {
+        return actAt(minecraft, pos, PERMITTED);
+    }
+
+    public static Outcome actAt(Minecraft minecraft, BlockPos pos, BooleanSupplier permitted) {
         LitematicaPlusConfig config = LitematicaPlusConfig.current();
         if (!config.renderEnabled || !ready(minecraft) || !minecraft.player.mayBuild()
-                || minecraft.player.isFallFlying()) {
+                || minecraft.player.isFallFlying() || !permitted.getAsBoolean()) {
             return Outcome.SKIPPED;
         }
         BlockState target = GhostEngine.get().schematicStateAt(pos.getX(), pos.getY(), pos.getZ());
@@ -356,31 +410,66 @@ public final class EasyPlace {
             return Outcome.SKIPPED;
         }
         GhostRaycast.Hit hit = new GhostRaycast.Hit(pos.immutable(), target, MismatchType.MISSING);
-        if (actionableStep(minecraft, hit, config) == Step.NONE) {
+        if (actionableStep(minecraft, hit, config, Source.PRINTER) == Step.NONE) {
             return Outcome.SKIPPED;
         }
-        return attempt(minecraft, hit, config, false) ? Outcome.ACTED : Outcome.FAILED;
+        return attempt(minecraft, hit, config, Source.PRINTER, permitted) ? Outcome.ACTED : Outcome.FAILED;
+    }
+
+    /** Filter repair candidates before they take a bounded Printer search slot. */
+    public static boolean printerRepairCandidate(Minecraft minecraft, BlockPos pos, BlockState target) {
+        ClientLevel level = minecraft.level;
+        if (level == null || !level.isLoaded(pos)) {
+            return false;
+        }
+        LitematicaPlusConfig config = LitematicaPlusConfig.current();
+        Step step = classify(minecraft, level, pos, target, level.getBlockState(pos), config, Source.PRINTER);
+        return step == Step.FOLLOW_UP || step == Step.BREAK && missingReplacement(minecraft, target, config) == Items.AIR;
     }
 
     private static boolean attempt(Minecraft minecraft, GhostRaycast.Hit hit, LitematicaPlusConfig config,
-            boolean holdOnFailure) {
+            Source source) {
+        return attempt(minecraft, hit, config, source, PERMITTED);
+    }
+
+    private static boolean attempt(Minecraft minecraft, GhostRaycast.Hit hit, LitematicaPlusConfig config,
+            Source source, BooleanSupplier permitted) {
+        boolean holdOnFailure = source != Source.PRINTER;
         LocalPlayer player = minecraft.player;
         ClientLevel level = minecraft.level;
         BlockPos pos = hit.pos();
         BlockState target = hit.state();
+        PlacementRuntime runtime = GhostEngine.get().runtimeAt(pos.getX(), pos.getY(), pos.getZ());
+        if (runtime == null) {
+            return false;
+        }
+        ActionContext context = new ActionContext(player, level, runtime, runtime.volume(), pos.immutable(), target,
+                source, permitted);
+        if (!context.valid(minecraft)) {
+            return false;
+        }
         BlockState world = level.getBlockState(pos);
-        Step step = classify(minecraft, level, pos, target, world, config);
+        Step step = classify(minecraft, level, pos, target, world, config, source);
         if (step == Step.FOLLOW_UP) {
-            if (FollowUps.start(minecraft, pos)) {
+            if (FollowUps.start(minecraft, pos, target, () -> context.valid(minecraft))) {
                 markPlacement(minecraft, pos);
                 return true;
             }
             return false;
         }
         if (step == Step.BREAK) {
+            Item missing = missingReplacement(minecraft, target, config);
+            if (missing != Items.AIR) {
+                if (holdOnFailure) {
+                    diagnose(config, "litematicaplus.message.item_missing", new ItemStack(missing).getHoverName());
+                    hold(5);
+                }
+                return false;
+            }
             markPlacement(minecraft, pos);
-            BreakAssist.start(minecraft, pos, holdOnFailure);
-            return true;
+            return BreakAssist.start(minecraft, pos, world, target, () -> context.valid(minecraft)
+                            && missingReplacement(minecraft, target, LitematicaPlusConfig.current()) == Items.AIR,
+                    source == Source.PRINTER ? () -> {} : () -> retry(minecraft, context, RETRY_ATTEMPTS));
         }
         if (step != Step.PLACE) {
             return false;
@@ -392,7 +481,24 @@ public final class EasyPlace {
             }
             return false;
         }
-        Item item = resolveItem(minecraft, target, config);
+        Item item = resolveItem(minecraft, target, config, source);
+        if (source == Source.MANUAL && config.easyPlaceStripLogs && item != InventoryHelper.itemFor(target)) {
+            BlockState raw = StripLogs.rawState(target);
+            if (raw != null) {
+                if (item == Items.AIR) {
+                    diagnose(config, "litematicaplus.message.strip_logs_missing");
+                    hold(5);
+                    return false;
+                }
+                PlacementSolver.Plan plan = solve(player, level, item, pos, raw, config);
+                if (plan == null || !plan.exact() || plan.rotate() || plan.sneak()) {
+                    diagnose(config, "litematicaplus.message.easy_place_orientation");
+                    hold(3);
+                    return false;
+                }
+                return StripLogs.place(minecraft, pos, target, raw, plan);
+            }
+        }
         if (item == Items.AIR) {
             Item wanted = InventoryHelper.itemFor(target);
             diagnose(config, InventoryHelper.hasWithData(player.getInventory(), wanted)
@@ -423,15 +529,14 @@ public final class EasyPlace {
             LookLock.lock(plan.yaw(), plan.pitch(), lead + 2);
             LookLock.sendRotation(minecraft, plan.yaw(), plan.pitch());
             hold(lead);
-            BlockPos key = pos.immutable();
-            if (!TickQueue.after(lead, () -> execute(minecraft, key, target, item, plan))) {
+            if (!TickQueue.after(lead, () -> execute(minecraft, context, world, item, plan))) {
                 LookLock.clear();
                 if (config.easyPlaceRotationRevert) {
                     LookLock.sendRealRotation(minecraft);
                 }
             }
         } else {
-            execute(minecraft, pos.immutable(), target, item, plan);
+            execute(minecraft, context, world, item, plan);
         }
         return true;
     }
@@ -474,11 +579,60 @@ public final class EasyPlace {
         return signature;
     }
 
-    private static Item resolveItem(Minecraft minecraft, BlockState target, LitematicaPlusConfig config) {
+    /** Return a missing item, or AIR if a complete accessible replacement is available. */
+    private static Item missingReplacement(Minecraft minecraft, BlockState target, LitematicaPlusConfig config) {
+        LocalPlayer player = minecraft.player;
+        Item primary = InventoryHelper.itemFor(target);
+        Item resolved = resolveItem(minecraft, target, config, Source.RETRY);
+        if (!(resolved instanceof BlockItem) || resolved == Items.LILY_PAD) {
+            return primary;
+        }
+        if (player.hasInfiniteMaterials()) {
+            return Items.AIR;
+        }
+        if (!hasPlacementStock(player, resolved, 1, config)) {
+            return resolved;
+        }
+        Item[] missing = {Items.AIR};
+        MaterialList.requirements(target, (item, count) -> {
+            Item chosen = item == primary ? resolved : item;
+            if (missing[0] == Items.AIR && !hasPlacementStock(player, chosen, count, config)) {
+                missing[0] = chosen;
+            }
+        });
+        return missing[0];
+    }
+
+    private static boolean hasPlacementStock(LocalPlayer player, Item item, int count, LitematicaPlusConfig config) {
+        Inventory inventory = player.getInventory();
+        int slotInHand = inventory.getSelectedSlot();
+        boolean canSwap = !config.hotbarSlotLocked(slotInHand) && !InventoryLocks.locked(slotInHand)
+                || InventoryHelper.freeHotbarSlot(inventory, config) >= 0;
+        for (int slot = 0; slot < 36; slot++) {
+            ItemStack stack = inventory.getItem(slot);
+            if ((slot < Inventory.SELECTION_SIZE || canSwap && !InventoryLocks.locked(slot)) && stack.is(item)
+                    && (config.easyPlaceIgnoreItemData || stack.getComponentsPatch().isEmpty())
+                    && stack.isItemEnabled(player.level().enabledFeatures()) && !player.getCooldowns().isOnCooldown(stack)) {
+                count -= stack.getCount();
+                if (count <= 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static Item resolveItem(Minecraft minecraft, BlockState target, LitematicaPlusConfig config, Source source) {
         Item item = InventoryHelper.itemFor(target);
         LocalPlayer player = minecraft.player;
         if (player.hasInfiniteMaterials() || InventoryHelper.has(player.getInventory(), item, config)) {
             return item;
+        }
+        if (source == Source.MANUAL && config.easyPlaceStripLogs) {
+            BlockState raw = StripLogs.rawState(target);
+            if (raw != null) {
+                return StripLogs.hasMaterials(player, raw, config) ? raw.getBlock().asItem() : Items.AIR;
+            }
         }
         Item alternative = alternativeItem(player.getInventory(), target, config);
         if (alternative != Items.AIR) {
@@ -518,14 +672,18 @@ public final class EasyPlace {
         return expected == null || expected.isAir() || level.getBlockState(watched).getBlock() == expected.getBlock();
     }
 
-    private static void execute(Minecraft minecraft, BlockPos pos, BlockState target, Item item,
+    private static void execute(Minecraft minecraft, ActionContext context, BlockState expected, Item item,
             PlacementSolver.Plan plan) {
-        LocalPlayer player = minecraft.player;
+        LocalPlayer player = context.player();
+        BlockPos pos = context.pos();
+        BlockState target = context.target();
         LitematicaPlusConfig config = LitematicaPlusConfig.current();
         try {
-            if (player == null || minecraft.level == null || minecraft.gameMode == null
-                    || !TickQueue.worldReady(minecraft) || BreakAssist.busy(minecraft)
-                    || !minecraft.level.getBlockState(pos).canBeReplaced()) {
+            BlockPos support = plan.click().getBlockPos();
+            if (!context.valid(minecraft) || BreakAssist.busy(minecraft)
+                    || minecraft.level.getBlockState(pos) != expected || !expected.canBeReplaced()
+                    || !minecraft.level.isLoaded(support) || !minecraft.level.mayInteract(player, support)
+                    || !player.isWithinBlockInteractionRange(support, 0.0)) {
                 return;
             }
             if (!InventoryHelper.ensureInHand(minecraft, item)) {
@@ -538,17 +696,21 @@ public final class EasyPlace {
             if (plan.sneak()) {
                 LookLock.sendSneak(minecraft, true);
             }
-            InteractionResult result = PlacementSolver.withPlan(player, plan,
-                    () -> minecraft.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, plan.click()));
+            InteractionResult result;
+            try {
+                result = PlacementSolver.withPlan(player, plan,
+                        () -> minecraft.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, plan.click()));
+            } finally {
+                if (plan.sneak() && minecraft.player == player && minecraft.level == context.level()) {
+                    LookLock.sendSneak(minecraft, false);
+                }
+            }
             if (result instanceof InteractionResult.Success) {
                 player.swing(InteractionHand.MAIN_HAND, player.getMainHandItem().getInteractAnimation(), false);
-            }
-            if (plan.sneak()) {
-                LookLock.sendSneak(minecraft, false);
-            }
-            BlockEntityAssist.afterPlace(minecraft, pos, target);
-            if (config.easyPlaceFinishStates) {
-                FollowUps.schedule(minecraft, pos);
+                BlockEntityAssist.afterPlace(minecraft, pos, target);
+                if (config.easyPlaceFinishStates) {
+                    FollowUps.schedule(minecraft, pos, target, () -> context.valid(minecraft));
+                }
             }
         } finally {
             LookLock.clear();
@@ -561,32 +723,24 @@ public final class EasyPlace {
         }
     }
 
-    public static void retry(Minecraft minecraft, BlockPos pos) {
-        retry(minecraft, pos.immutable(), RETRY_ATTEMPTS);
-    }
-
-    private static void retry(Minecraft minecraft, BlockPos pos, int attemptsLeft) {
-        ClientLevel level = minecraft.level;
+    private static void retry(Minecraft minecraft, ActionContext context, int attemptsLeft) {
         LitematicaPlusConfig config = LitematicaPlusConfig.current();
-        if (level == null || minecraft.player == null || !active(config) || !TickQueue.worldReady(minecraft)
-                || ToolController.get().holdingTool(minecraft)) {
+        if (!context.valid(minecraft) || !minecraft.level.getBlockState(context.pos()).canBeReplaced()) {
             return;
         }
-        if (cooling() || BreakAssist.busy(minecraft)) {
+        BlockPos pos = context.pos();
+        if (cooling() || StripLogs.busy() || BreakAssist.busy(minecraft)) {
             if (attemptsLeft > 1) {
                 int wait = (int) Math.max(1L, Math.min(RETRY_WAIT_TICKS, globalReadyTick - TickQueue.now()));
-                TickQueue.after(wait, () -> retry(minecraft, pos, attemptsLeft - 1));
+                TickQueue.after(wait, () -> retry(minecraft, context, attemptsLeft - 1));
             }
             return;
         }
-        BlockState target = GhostEngine.get().schematicStateAt(pos.getX(), pos.getY(), pos.getZ());
-        if (target == null || target.isAir() || !minecraft.player.isWithinBlockInteractionRange(pos, 1.0)) {
-            return;
-        }
+        BlockState target = context.target();
         RECENT.remove(pos);
         GhostRaycast.Hit hit = new GhostRaycast.Hit(pos, target, MismatchType.MISSING);
-        if (actionableStep(minecraft, hit, config) != Step.NONE) {
-            attempt(minecraft, hit, config, true);
+        if (actionableStep(minecraft, hit, config, Source.RETRY) != Step.NONE) {
+            attempt(minecraft, hit, config, Source.RETRY);
         }
     }
 
@@ -594,7 +748,32 @@ public final class EasyPlace {
         return PlacementSolver.orientationMatches(placed, target);
     }
 
-    private static boolean restricted(Minecraft minecraft, int margin) {
+    enum Guard {
+        OFF, PLACEMENT, AREA;
+
+        static Guard select(LitematicaPlusConfig config, boolean easyPlaceActive) {
+            if (easyPlaceActive && config.easyPlaceRestrictArea) {
+                return AREA;
+            }
+            return config.placementRestriction ? PLACEMENT : OFF;
+        }
+
+        boolean blocks(BlockState wanted, Item held, boolean nearby) {
+            if (this == OFF || wanted == null && (this != AREA || !nearby)) {
+                return false;
+            }
+            if ((wanted == null || wanted.isAir()) && held instanceof BlockItem item
+                    && UtilityBlocks.workstation(item.getBlock())) {
+                return false;
+            }
+            return this == AREA || InventoryHelper.itemFor(wanted) != held;
+        }
+    }
+
+    private static boolean restricted(Minecraft minecraft, Guard guard) {
+        if (guard == Guard.OFF) {
+            return false;
+        }
         HitResult hit = minecraft.hitResult;
         if (!(hit instanceof BlockHitResult blockHit) || hit.getType() != HitResult.Type.BLOCK) {
             return false;
@@ -616,26 +795,18 @@ public final class EasyPlace {
         }
         BlockPos target = clickedState.canBeReplaced() ? clicked : clicked.relative(blockHit.getDirection());
         GhostEngine engine = GhostEngine.get();
-        if (!nearPlacement(engine, target, margin)) {
-            return false;
-        }
         BlockState wanted = engine.schematicStateAt(target.getX(), target.getY(), target.getZ());
-        if ((wanted == null || wanted.isAir()) && stack.getItem() instanceof BlockItem blockItem
-                && UtilityBlocks.workstation(blockItem.getBlock())) {
+        boolean nearby = guard == Guard.AREA && wanted == null && nearPlacement(engine, target);
+        if (!guard.blocks(wanted, stack.getItem(), nearby)) {
             return false;
         }
-        if (margin <= 0 && wanted != null && InventoryHelper.itemFor(wanted) == stack.getItem()) {
-            return false;
-        }
-        Notify.actionBar(margin > 0 ? "litematicaplus.message.easy_place_restricted"
+        Notify.actionBar(guard == Guard.AREA ? "litematicaplus.message.easy_place_restricted"
                 : "litematicaplus.message.placement_restricted");
         return true;
     }
 
-    private static boolean nearPlacement(GhostEngine engine, BlockPos pos, int margin) {
-        if (margin <= 0) {
-            return engine.runtimeAt(pos.getX(), pos.getY(), pos.getZ()) != null;
-        }
+    private static boolean nearPlacement(GhostEngine engine, BlockPos pos) {
+        int margin = RESTRICT_MARGIN;
         for (PlacementRuntime runtime : engine.runtimes()) {
             PlacementVolume volume = runtime.volume();
             if (volume == null || !runtime.placement().enabled()) {

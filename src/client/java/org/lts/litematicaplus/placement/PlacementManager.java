@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -165,6 +166,24 @@ public final class PlacementManager {
     }
 
     public SchematicPlacement createEmbedded(Path file, EmbeddedPlacement saved) {
+        return add(embeddedPlacement(file, saved));
+    }
+
+    /** Register a validated schematic at the UI boundary, never a placeholder on failed input. */
+    public SchematicPlacement createLoaded(Path file, BlockPos origin, EmbeddedPlacement saved, Schematic schematic) {
+        SchematicPlacement placement = saved == null
+                ? new SchematicPlacement(UUID.randomUUID(), uniqueName(SchematicIo.baseName(file)), relativize(file), origin)
+                : embeddedPlacement(file, saved);
+        placement.markReady(schematic);
+        this.placements.add(placement);
+        this.selected = placement.id();
+        GhostEngine.get().sync(this.placements);
+        warnAboutContent(placement, schematic);
+        this.changeListener.run();
+        return placement;
+    }
+
+    private SchematicPlacement embeddedPlacement(Path file, EmbeddedPlacement saved) {
         SchematicPlacement placement = new SchematicPlacement(UUID.randomUUID(), uniqueName(SchematicIo.baseName(file)),
                 relativize(file), new BlockPos(saved.x(), saved.y(), saved.z()));
         placement.setRotation(saved.rotation());
@@ -180,7 +199,7 @@ public final class PlacementManager {
                 placement.replacements().put(from, to);
             }
         }
-        return add(placement);
+        return placement;
     }
 
     public static EmbeddedPlacement embedded(SchematicPlacement placement, boolean workSettings, String dimension,
@@ -236,18 +255,14 @@ public final class PlacementManager {
             List<SharedPlacement.RegionShift> shifts) {
         boolean geometry = placement.x() != x || placement.y() != y || placement.z() != z
                 || placement.rotation() != rotation || placement.mirror() != mirror;
-        int quarterTurns = (rotation.ordinal() - placement.rotation().ordinal() + 4) % 4;
-        boolean mirrored = placement.mirror() != mirror;
+        PlacementLayout previous = placement.layout();
         placement.setOrigin(x, y, z);
         placement.setRotation(rotation);
         placement.setMirror(mirror);
-        turnCells(placement, quarterTurns);
-        if (mirrored) {
-            resetCells(placement);
-        }
         placement.setLocked(true);
         placement.setPendingShifts(List.copyOf(shifts));
         geometry |= resolveShifts(placement);
+        PlacementEdits.transform(placement, previous);
         if (geometry) {
             GhostEngine.get().rebuild(placement);
         }
@@ -291,38 +306,10 @@ public final class PlacementManager {
         if (placement.locked() || placement.rotation() == rotation) {
             return;
         }
-        int quarterTurns = (rotation.ordinal() - placement.rotation().ordinal() + 4) % 4;
+        PlacementLayout previous = placement.layout();
         placement.setRotation(rotation);
-        turnCells(placement, quarterTurns);
+        PlacementEdits.transform(placement, previous);
         geometryChanged(placement);
-    }
-
-    private static long turned(long cell, int quarterTurns) {
-        BlockPos offset = BlockPos.of(cell);
-        for (int i = 0; i < quarterTurns; i++) {
-            offset = offset.rotate(Rotation.CLOCKWISE_90);
-        }
-        return offset.asLong();
-    }
-
-    private static void turnCells(SchematicPlacement placement, int quarterTurns) {
-        if (quarterTurns == 0) {
-            return;
-        }
-        Rotation turn = Rotation.values()[quarterTurns];
-        Map<Long, BlockState> edits = new LinkedHashMap<>();
-        placement.editedCells().forEach((cell, state) -> edits.put(turned(cell, quarterTurns), state.rotate(turn)));
-        placement.editedCells().clear();
-        placement.editedCells().putAll(edits);
-        placement.removedCells().replaceAll(cell -> turned(cell, quarterTurns));
-    }
-
-    private static void resetCells(SchematicPlacement placement) {
-        if (!placement.removedCells().isEmpty() || !placement.editedCells().isEmpty()) {
-            placement.removedCells().clear();
-            placement.editedCells().clear();
-            Notify.actionBar("litematicaplus.message.edit_reset");
-        }
     }
 
     public boolean removeCell(SchematicPlacement placement, BlockPos world) {
@@ -393,8 +380,9 @@ public final class PlacementManager {
         if (placement.locked() || placement.mirror() == mirror) {
             return;
         }
+        PlacementLayout previous = placement.layout();
         placement.setMirror(mirror);
-        resetCells(placement);
+        PlacementEdits.transform(placement, previous);
         geometryChanged(placement);
     }
 
@@ -426,9 +414,12 @@ public final class PlacementManager {
         if (placement.locked()) {
             return;
         }
+        PlacementLayout previous = placement.layout();
+        Set<String> oldDisabled = Set.copyOf(placement.disabledRegions());
         if (!placement.disabledRegions().remove(region)) {
             placement.disabledRegions().add(region);
         }
+        PlacementEdits.transform(placement, previous, oldDisabled);
         geometryChanged(placement);
     }
 
@@ -465,17 +456,21 @@ public final class PlacementManager {
         if (current.equals(value)) {
             return;
         }
+        PlacementLayout previous = placement.layout();
         if (value == null || value.isIdentity()) {
             placement.regionPlacements().remove(region);
         } else {
             placement.regionPlacements().put(region, value);
         }
+        PlacementEdits.transform(placement, previous);
         geometryChanged(placement);
     }
 
     public void resetRegionPlacements(SchematicPlacement placement) {
         if (!placement.locked() && !placement.regionPlacements().isEmpty()) {
+            PlacementLayout previous = placement.layout();
             placement.regionPlacements().clear();
+            PlacementEdits.transform(placement, previous);
             geometryChanged(placement);
         }
     }
@@ -484,7 +479,9 @@ public final class PlacementManager {
         if (placement.locked() || placement.grid().equals(grid)) {
             return;
         }
+        PlacementLayout previous = placement.layout();
         placement.setGrid(grid);
+        PlacementEdits.transform(placement, previous);
         geometryChanged(placement);
     }
 
@@ -605,7 +602,11 @@ public final class PlacementManager {
                 placement.markFailed(Notify.describe(failure));
             } else {
                 placement.markReady(schematic);
-                resolveShifts(placement);
+                if (placement.pendingShifts() != null) {
+                    PlacementLayout previous = placement.layout();
+                    resolveShifts(placement);
+                    PlacementEdits.transform(placement, previous);
+                }
                 warnAboutContent(placement, schematic);
             }
             GhostEngine.get().rebuild(placement);

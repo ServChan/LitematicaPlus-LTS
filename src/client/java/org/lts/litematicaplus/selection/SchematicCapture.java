@@ -35,9 +35,11 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -66,8 +68,12 @@ public final class SchematicCapture {
     public record Result(Schematic schematic, BlockPos origin, int unloadedChunks, int voxyChunks) {
     }
 
-    private record Snapshot(Long2ObjectMap<LevelChunkSection> sections, LongSet loadedChunks,
+    private record Snapshot(Long2ObjectMap<LevelChunkSection> sections, LongSet capturedSections, int minSectionY,
+            int maxSectionY,
             Map<BlockPos, CompoundTag> blockEntities, Map<String, List<CompoundTag>> entities) {
+    }
+
+    private record CaptureCoverage(Long2ObjectMap<Cached> cached, LongSet missing, int incompleteChunks, int cachedChunks) {
     }
 
     private record Cached(BlockState[] palette, short[] ids) {
@@ -213,7 +219,7 @@ public final class SchematicCapture {
         private final List<Box> boxes;
         private final boolean withEntities;
         private final Long2ObjectMap<LevelChunkSection> sections = new Long2ObjectOpenHashMap<>();
-        private final LongSet loaded = new LongOpenHashSet();
+        private final LongSet captured = new LongOpenHashSet();
         private final LongSet visited = new LongOpenHashSet();
         private final Map<BlockPos, CompoundTag> blockEntities = new HashMap<>();
         private final Map<String, List<CompoundTag>> entities = new HashMap<>();
@@ -229,7 +235,8 @@ public final class SchematicCapture {
         }
 
         private Snapshot result() {
-            return new Snapshot(this.sections, this.loaded, this.blockEntities, this.entities);
+            return new Snapshot(this.sections, this.captured, this.level.getMinSectionY(), this.level.getMaxSectionY(),
+                    this.blockEntities, this.entities);
         }
 
         private boolean step(long deadline) {
@@ -260,16 +267,15 @@ public final class SchematicCapture {
         }
 
         private void column(Box box, int chunkX, int chunkZ) {
-            if (!this.level.hasChunk(chunkX, chunkZ)) {
+            // The client level can report an empty placeholder as loaded.
+            if (!(this.level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false) instanceof LevelChunk chunk)) {
                 return;
             }
             long chunkKey = ChunkPos.pack(chunkX, chunkZ);
-            this.loaded.add(chunkKey);
-            LevelChunk chunk = this.level.getChunk(chunkX, chunkZ);
             for (int sectionY = Math.max(box.minY() >> 4, chunk.getMinSectionY());
                     sectionY <= Math.min(box.maxY() >> 4, chunk.getMaxSectionY()); sectionY++) {
                 long key = SectionPos.asLong(chunkX, sectionY, chunkZ);
-                if (this.sections.containsKey(key)) {
+                if (!this.captured.add(key)) {
                     continue;
                 }
                 LevelChunkSection section = chunk.getSection(chunk.getSectionIndexFromSectionY(sectionY));
@@ -391,33 +397,35 @@ public final class SchematicCapture {
         return new Cached(palette.toArray(BlockState[]::new), ids);
     }
 
-    private static Long2ObjectMap<Cached> fromVoxy(Snapshot snapshot, List<Box> boxes, Level fallback, LongSet covered) {
+    private static CaptureCoverage coverage(Snapshot snapshot, List<Box> boxes, Level fallback) {
         Long2ObjectMap<Cached> cached = new Long2ObjectOpenHashMap<>();
-        if (fallback == null) {
-            return cached;
-        }
+        LongSet missing = new LongOpenHashSet();
+        LongSet incomplete = new LongOpenHashSet();
+        LongSet cachedChunks = new LongOpenHashSet();
         for (Box box : boxes) {
+            int minY = Math.max(box.minY() >> 4, snapshot.minSectionY());
+            int maxY = Math.min(box.maxY() >> 4, snapshot.maxSectionY());
             for (int chunkZ = box.minZ() >> 4; chunkZ <= box.maxZ() >> 4; chunkZ++) {
                 for (int chunkX = box.minX() >> 4; chunkX <= box.maxX() >> 4; chunkX++) {
                     long chunkKey = ChunkPos.pack(chunkX, chunkZ);
-                    if (snapshot.loadedChunks().contains(chunkKey)) {
-                        continue;
-                    }
-                    for (int sectionY = box.minY() >> 4; sectionY <= box.maxY() >> 4; sectionY++) {
+                    for (int sectionY = minY; sectionY <= maxY; sectionY++) {
                         long key = SectionPos.asLong(chunkX, sectionY, chunkZ);
-                        if (cached.containsKey(key)) {
+                        if (snapshot.capturedSections().contains(key) || cached.containsKey(key) || missing.contains(key)) {
                             continue;
                         }
-                        WorldCache.Snapshot section = WorldCache.section(fallback, chunkX, sectionY, chunkZ);
+                        WorldCache.Snapshot section = fallback == null ? null : WorldCache.section(fallback, chunkX, sectionY, chunkZ);
                         if (section != null) {
                             cached.put(key, compress(section.world()));
-                            covered.add(chunkKey);
+                            cachedChunks.add(chunkKey);
+                        } else {
+                            missing.add(key);
+                            incomplete.add(chunkKey);
                         }
                     }
                 }
             }
         }
-        return cached;
+        return new CaptureCoverage(cached, missing, incomplete.size(), cachedChunks.size());
     }
 
     private static Result build(Snapshot snapshot, List<Box> boxes, String name, String author, String description,
@@ -432,22 +440,13 @@ public final class SchematicCapture {
         }
         Map<String, SchematicRegion> regions = new LinkedHashMap<>();
         long blocks = 0L;
-        LongSet unloaded = new LongOpenHashSet();
-        LongSet covered = new LongOpenHashSet();
-        Long2ObjectMap<Cached> cached = fromVoxy(snapshot, boxes, fallback, covered);
+        CaptureCoverage coverage = coverage(snapshot, boxes, fallback);
+        BlockState unknown = Blocks.STRUCTURE_VOID.defaultBlockState();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (Box box : boxes) {
             int sizeX = box.maxX() - box.minX() + 1;
             int sizeY = box.maxY() - box.minY() + 1;
             int sizeZ = box.maxZ() - box.minZ() + 1;
-            for (int chunkZ = box.minZ() >> 4; chunkZ <= box.maxZ() >> 4; chunkZ++) {
-                for (int chunkX = box.minX() >> 4; chunkX <= box.maxX() >> 4; chunkX++) {
-                    long chunkKey = ChunkPos.pack(chunkX, chunkZ);
-                    if (!snapshot.loadedChunks().contains(chunkKey) && !covered.contains(chunkKey)) {
-                        unloaded.add(chunkKey);
-                    }
-                }
-            }
             RegionBuilder builder = new RegionBuilder(box.name(), box.minX() - originX, box.minY() - originY,
                     box.minZ() - originZ, sizeX, sizeY, sizeZ);
             for (int y = 0; y < sizeY; y++) {
@@ -456,6 +455,7 @@ public final class SchematicCapture {
                     int worldZ = box.minZ() + z;
                     LevelChunkSection section = null;
                     Cached fromCache = null;
+                    boolean missing = false;
                     long sectionKey = Long.MIN_VALUE;
                     for (int x = 0; x < sizeX; x++) {
                         int worldX = box.minX() + x;
@@ -463,9 +463,13 @@ public final class SchematicCapture {
                         if (key != sectionKey) {
                             sectionKey = key;
                             section = snapshot.sections().get(key);
-                            fromCache = section == null ? cached.get(key) : null;
+                            fromCache = section == null ? coverage.cached().get(key) : null;
+                            missing = section == null && fromCache == null && coverage.missing().contains(key);
                         }
                         if (section == null && fromCache == null) {
+                            if (missing) {
+                                builder.set(x, y, z, unknown);
+                            }
                             continue;
                         }
                         BlockState state = section != null ? section.getBlockState(worldX & 15, worldY & 15, worldZ & 15)
@@ -497,7 +501,7 @@ public final class SchematicCapture {
         metadata.timeModified = metadata.timeCreated;
         metadata.totalBlocks = Math.max(blocks, 0L);
         metadata.format = "litematic";
-        return new Result(new Schematic(metadata, regions), new BlockPos(originX, originY, originZ), unloaded.size(),
-                covered.size());
+        return new Result(new Schematic(metadata, regions), new BlockPos(originX, originY, originZ),
+                coverage.incompleteChunks(), coverage.cachedChunks());
     }
 }

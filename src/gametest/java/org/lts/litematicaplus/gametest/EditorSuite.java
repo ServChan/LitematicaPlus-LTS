@@ -118,8 +118,10 @@ final class EditorSuite {
         clickLabel(context, text("litematicaplus.settings.category.easy_place"));
         context.waitTicks(6);
         context.takeScreenshot("gui_settings_easy_place");
-        clickLabel(context, ">");
+        context.getInput().pressKey(InputConstants.KEY_PAGEDOWN);
         context.waitTicks(6);
+        require(TestUi.hasLabel(context, text("litematicaplus.option.easy_place_interaction")),
+                "Page Down should reveal the Easy Place interaction setting");
         context.takeScreenshot("gui_settings_easy_place_2");
         clickLabel(context, text("litematicaplus.settings.category.hotkeys"));
         context.waitTicks(6);

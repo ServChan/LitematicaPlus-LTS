@@ -70,11 +70,11 @@ final class VerifierView extends TabView {
                 Theme.ROW_HEIGHT, tr("litematicaplus.tab.verifier"), this::renderRow)
                 .describe(mismatch -> tr("litematicaplus.mismatch." + mismatch.type().key()).getString() + " "
                         + mismatch.pos().toShortString())
-                .onSelect(mismatch -> BoxRenderer.setFocus(mismatch.pos(),
+                .onSelect(mismatch -> BoxRenderer.setFocus(PlacementManager.get().selected(), mismatch.pos(),
                         LitematicaPlusConfig.current().mismatchColor(mismatch.type())))
                 .empty(tr("litematicaplus.verifier.empty_title"), tr("litematicaplus.verifier.empty_hint")));
         FlatButton clear = add(FlatButton.secondary(this.left + this.width - 150, listBottom + 4, 150,
-                tr("litematicaplus.verifier.clear_focus"), button -> BoxRenderer.setFocus(null, 0)));
+                tr("litematicaplus.verifier.clear_focus"), button -> BoxRenderer.setFocus(null, null, 0)));
         clear.active = true;
         recompute();
         this.list.setScroll(this.scroll);
@@ -117,7 +117,7 @@ final class VerifierView extends TabView {
             signature.add(runtime.verifiedSections());
             signature.add(runtime.knownSections());
             signature.add(runtime.scopePending());
-            signature.add(BlockDataCheck.problems(runtime).size());
+            signature.add(BlockDataCheck.revision(runtime));
             for (MismatchType type : MismatchType.VALUES) {
                 signature.add(runtime.fullCount(type));
             }
@@ -177,8 +177,12 @@ final class VerifierView extends TabView {
             return found;
         }
         List<GhostEngine.Mismatch> merged = new ArrayList<>(problems.size() + found.size());
+        var layer = GhostEngine.get().layer();
         for (BlockDataCheck.Problem problem : problems) {
-            merged.add(GhostEngine.dataMismatch(problem.pos(), problem.expected(), this.minecraft.player.position()));
+            var pos = problem.pos();
+            if (layer.contains(pos.getX(), pos.getY(), pos.getZ())) {
+                merged.add(GhostEngine.dataMismatch(pos, problem.expected(), this.minecraft.player.position()));
+            }
         }
         merged.sort(Comparator.comparingDouble(GhostEngine.Mismatch::distanceSquared));
         merged.addAll(found);
@@ -224,7 +228,9 @@ final class VerifierView extends TabView {
     private static String describe(GhostEngine.Mismatch mismatch, BlockState found) {
         String expected = mismatch.expected().getBlock().getName().getString();
         if (mismatch.type() == MismatchType.WRONG_DATA) {
-            BlockDataCheck.Problem problem = BlockDataCheck.at(mismatch.pos());
+            SchematicPlacement placement = PlacementManager.get().selected();
+            PlacementRuntime runtime = placement == null ? null : GhostEngine.get().runtime(placement.id());
+            BlockDataCheck.Problem problem = BlockDataCheck.at(runtime, mismatch.pos());
             return problem == null ? expected : expected + " " + problem.kind().label().getString();
         }
         if (mismatch.type() == MismatchType.MISSING || found == null) {

@@ -239,6 +239,14 @@ public final class PlacementVolume {
             }
         }
         for (Map.Entry<Long, BlockState> entry : overrides.entrySet()) {
+            BlockPos pos = BlockPos.of(entry.getKey());
+            long key = SectionPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
+            GhostSection section = sections.get(key);
+            int cell = GhostSection.index(pos.getX(), pos.getY(), pos.getZ());
+            // Hidden regions, removed copies and structure void have no addressable cell.
+            if (section == null || section.get(cell) == GhostSection.OUTSIDE) {
+                continue;
+            }
             BlockState state = entry.getValue();
             int index = lookup.getInt(state);
             if (index < 0) {
@@ -250,14 +258,7 @@ public final class PlacementVolume {
                 palette.add(state);
                 lookup.put(state, index);
             }
-            BlockPos pos = BlockPos.of(entry.getKey());
-            long key = SectionPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
-            GhostSection section = sections.get(key);
-            if (section == null) {
-                section = new GhostSection();
-                sections.put(key, section);
-            }
-            section.set(GhostSection.index(pos.getX(), pos.getY(), pos.getZ()), (short) index);
+            section.set(cell, (short) index);
             blockEntities.remove(entry.getKey().longValue());
         }
         if (boxes.isEmpty()) {

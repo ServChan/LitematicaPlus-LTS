@@ -199,7 +199,7 @@ public final class StorageSearch {
         LinkedHashMap<BlockPos, Match> found = new LinkedHashMap<>();
         for (StorageIndex.Record record : StorageIndex.get().inScope(scope)) {
             BlockPos pos = record.pos();
-            if (!near(px, pz, pos, radiusSq) || !minecraft.level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)
+            if (!near(px, pz, pos, radiusSq) || !minecraft.level.isLoaded(pos)
                     || !(minecraft.level.getBlockEntity(pos) instanceof Container)) {
                 continue;
             }

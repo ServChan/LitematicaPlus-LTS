@@ -2,6 +2,8 @@ package org.lts.litematicaplus.materials;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +19,7 @@ import java.util.concurrent.CompletableFuture;
 import net.fabricmc.loader.api.FabricLoader;
 import org.lts.litematicaplus.LitematicaPlusClient;
 import org.lts.litematicaplus.util.AtomicFilePersistence;
+import org.lts.litematicaplus.util.JsonSchema;
 import org.lts.litematicaplus.util.Workers;
 
 public final class ResourceProjectStore {
@@ -28,10 +31,22 @@ public final class ResourceProjectStore {
 
     private final Path path;
     private final Path backup;
+    // Accessed only by the single Workers.save() queue.
+    private boolean loaded;
+
+    private static final class InvalidProject extends IOException {
+        InvalidProject(Path file, Throwable cause) {
+            super("Invalid resource project: " + file, cause);
+        }
+    }
 
     public ResourceProjectStore(String key) {
-        this.path = FabricLoader.getInstance().getConfigDir().resolve("litematica-plus-resource-projects")
-                .resolve(fileKey(key) + ".json");
+        this(FabricLoader.getInstance().getConfigDir().resolve("litematica-plus-resource-projects")
+                .resolve(fileKey(key) + ".json"));
+    }
+
+    ResourceProjectStore(Path path) {
+        this.path = path;
         this.backup = this.path.resolveSibling(this.path.getFileName() + ".bak");
     }
 
@@ -47,41 +62,66 @@ public final class ResourceProjectStore {
     public CompletableFuture<ResourceProject> load() {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                return read(this.path);
+                this.loaded = false;
+                ResourceProject project = readOrRecover();
+                this.loaded = true;
+                return project;
             } catch (IOException failure) {
-                try {
-                    ResourceProject restored = read(this.backup);
-                    AtomicFilePersistence.restoreBackup(this.path, this.backup);
-                    return restored;
-                } catch (NoSuchFileException missingBackup) {
-                    if (failure instanceof NoSuchFileException) {
-                        return ResourceProject.empty();
-                    }
-                    throw new UncheckedIOException(failure);
-                } catch (IOException backupFailure) {
-                    failure.addSuppressed(backupFailure);
-                    throw new UncheckedIOException(failure);
-                }
+                throw new UncheckedIOException(failure);
             }
         }, Workers.save());
+    }
+
+    private ResourceProject readOrRecover() throws IOException {
+        try {
+            return read(this.path);
+        } catch (NoSuchFileException | InvalidProject failure) {
+            ResourceProject restored;
+            try {
+                restored = read(this.backup);
+            } catch (NoSuchFileException missingBackup) {
+                if (failure instanceof NoSuchFileException) {
+                    return ResourceProject.empty();
+                }
+                throw failure;
+            }
+            AtomicFilePersistence.restoreBackup(this.path, this.backup);
+            return restored;
+        }
     }
 
     private static ResourceProject read(Path file) throws IOException {
         String json = Files.readString(file, StandardCharsets.UTF_8);
         try {
-            Document document = GSON.fromJson(json, Document.class);
-            if (document == null || document.version() != VERSION || document.project() == null) {
-                throw new IOException("Unsupported resource project: " + file);
+            JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+            if (JsonSchema.newer(root, "version", VERSION)) {
+                throw new IOException("Newer resource project: " + file);
+            }
+            Document document = GSON.fromJson(root, Document.class);
+            if (document.version() != VERSION || document.project() == null) {
+                throw new InvalidProject(file, null);
+            }
+            for (ResourceProject.Change change : document.project().history()) {
+                if (change.action() == null) {
+                    throw new IOException("Unsupported resource project history action: " + file);
+                }
+                if (change.subject() == null || change.detail() == null) {
+                    throw new InvalidProject(file, null);
+                }
             }
             return document.project();
         } catch (RuntimeException exception) {
-            throw new IOException("Invalid resource project: " + file, exception);
+            throw new InvalidProject(file, exception);
         }
     }
 
     public CompletableFuture<Void> save(ResourceProject project) {
         return CompletableFuture.runAsync(() -> {
             try {
+                if (!this.loaded) {
+                    readOrRecover();
+                    this.loaded = true;
+                }
                 AtomicFilePersistence.write(this.path, this.backup, GSON.toJson(new Document(VERSION, project)));
             } catch (IOException exception) {
                 throw new UncheckedIOException(exception);

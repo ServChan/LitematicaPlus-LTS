@@ -103,6 +103,7 @@ final class SchematicCompareScreen extends Screen {
                         Component.translatable("litematicaplus.compare.pick_hint")));
         this.rows.setItems(this.result == null ? List.of() : this.result.rows());
         updateButtons();
+        Ui.decorate(children());
     }
 
     private void updateButtons() {
@@ -246,5 +247,10 @@ final class SchematicCompareScreen extends Screen {
     @Override
     public void onClose() {
         this.minecraft.gui.setScreen(this.parent);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
     }
 }

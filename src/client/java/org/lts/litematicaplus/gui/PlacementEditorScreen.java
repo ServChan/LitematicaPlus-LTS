@@ -1,7 +1,9 @@
 package org.lts.litematicaplus.gui;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -27,33 +29,43 @@ import org.lts.litematicaplus.placement.SchematicPlacement;
 import org.lts.litematicaplus.render.TopView;
 import org.lts.litematicaplus.schematic.Schematic;
 import org.lts.litematicaplus.tool.PasteController;
+import org.lts.litematicaplus.tool.ToolController;
 import org.lts.litematicaplus.verify.MismatchType;
+import org.lts.litematicaplus.world.LayerRange;
 import org.lts.litematicaplus.world.PlacementVolume;
 
 public final class PlacementEditorScreen extends Screen {
-    private static final int PANEL_WIDTH = 176;
     private static final int PANEL_PADDING = 8;
     private static final int ROW = Theme.CONTROL_HEIGHT + 2;
     private static final int ARM_TICKS = 80;
+    private static final int MAX_HISTORY = 24;
     private static final int[] STEPS = {1, 5, 16, 64};
     private static final Pattern NUMBER = Pattern.compile("-?\\d+(?:\\.\\d+)?");
     private static final int MAX_COORDINATE = 30_000_000;
     private static final double MAX_DRAG = 512.0;
     private static int stepIndex;
-    private boolean rebuildPending;
+
+    private record Pose(int x, int y, int z, Rotation rotation, Mirror mirror) {
+    }
 
     private final Screen parent;
     private final SchematicPlacement placement;
+    private final Deque<Pose> history = new ArrayDeque<>();
+    private int panelWidth = 208;
     private int panelX;
     private int rowsTop;
     private int hintTop;
     private int pasteArmed;
     private boolean dragging;
     private boolean panning;
+    private boolean looking;
+    private boolean dragRecorded;
+    private boolean rebuildPending;
     private Vec3 dragAnchor;
     private BlockPos dragOrigin;
     private SchematicPlacement.LoadState knownState;
     private FlatButton paste;
+    private FlatButton undoButton;
     private final TextMemo progressText = new TextMemo();
 
     public PlacementEditorScreen(Screen parent, SchematicPlacement placement) {
@@ -82,12 +94,46 @@ public final class PlacementEditorScreen extends Screen {
         return !this.placement.locked() && manager().placements().contains(this.placement);
     }
 
+    private Pose snapshot() {
+        return new Pose(this.placement.x(), this.placement.y(), this.placement.z(),
+                this.placement.rotation(), this.placement.mirror());
+    }
+
+    private void recordUndo() {
+        Pose current = snapshot();
+        if (!current.equals(this.history.peekFirst())) {
+            this.history.addFirst(current);
+            while (this.history.size() > MAX_HISTORY) {
+                this.history.removeLast();
+            }
+            if (this.undoButton != null) {
+                this.undoButton.active = editable() && !this.history.isEmpty();
+            }
+        }
+    }
+
+    private void undo() {
+        if (!editable() || this.history.isEmpty()) {
+            return;
+        }
+        Pose previous = this.history.removeFirst();
+        manager().move(this.placement, previous.x(), previous.y(), previous.z());
+        if (this.placement.rotation() != previous.rotation()) {
+            manager().rotate(this.placement, previous.rotation());
+        }
+        if (this.placement.mirror() != previous.mirror()) {
+            manager().mirror(this.placement, previous.mirror());
+        }
+        rebuildWidgets();
+    }
+
     @Override
     protected void init() {
         this.knownState = this.placement.loadState();
-        this.panelX = this.width - PANEL_WIDTH;
+        this.panelWidth = Math.min(220, Math.max(188, this.width * 34 / 100));
+        this.panelX = this.width - this.panelWidth;
         int x = this.panelX + PANEL_PADDING;
-        int inner = PANEL_WIDTH - PANEL_PADDING * 2;
+        int inner = this.panelWidth - PANEL_PADDING * 2;
         int third = (inner - Theme.GAP * 2) / 3;
         int half = (inner - Theme.GAP) / 2;
         int lastThird = inner - (third + Theme.GAP) * 2;
@@ -105,17 +151,18 @@ public final class PlacementEditorScreen extends Screen {
             rebuildWidgets();
         }));
         y += ROW;
-        nudgeButton(x, y, third, "←", -1, 0, 0, editable);
-        nudgeButton(x + third + Theme.GAP, y, third, "↑", 0, 0, 1, editable);
-        nudgeButton(x + (third + Theme.GAP) * 2, y, lastThird, "→", 1, 0, 0, editable);
+        nudgeButton(x, y, third, "\u2190", -1, 0, 0, editable);
+        nudgeButton(x + third + Theme.GAP, y, third, "\u2191", 0, 0, 1, editable);
+        nudgeButton(x + (third + Theme.GAP) * 2, y, lastThird, "\u2192", 1, 0, 0, editable);
         y += ROW;
         nudgeButton(x, y, third, "Y-", 0, -1, 0, editable);
-        nudgeButton(x + third + Theme.GAP, y, third, "↓", 0, 0, -1, editable);
+        nudgeButton(x + third + Theme.GAP, y, third, "\u2193", 0, 0, -1, editable);
         nudgeButton(x + (third + Theme.GAP) * 2, y, lastThird, "Y+", 0, 1, 0, editable);
         y += ROW;
         FlatButton here = addRenderableWidget(FlatButton.secondary(x, y, half, tr("litematicaplus.placements.move_here"),
                 button -> {
                     if (this.minecraft.player != null) {
+                        recordUndo();
                         BlockPos pos = this.minecraft.player.blockPosition();
                         manager().move(this.placement, pos.getX(), pos.getY(), pos.getZ());
                     }
@@ -129,29 +176,51 @@ public final class PlacementEditorScreen extends Screen {
         y += ROW;
         FlatButton rotate = addRenderableWidget(FlatButton.secondary(x, y, half,
                 tr("litematicaplus.rotation." + this.placement.rotation().name().toLowerCase(Locale.ROOT)), button -> {
+                    recordUndo();
                     rotate();
                     rebuildWidgets();
                 }));
         rotate.active = editable;
         FlatButton mirror = addRenderableWidget(FlatButton.secondary(secondX, y, lastHalf,
                 tr("litematicaplus.mirror." + this.placement.mirror().name().toLowerCase(Locale.ROOT)), button -> {
+                    recordUndo();
                     mirror();
                     rebuildWidgets();
                 }));
         mirror.active = editable;
         y += ROW;
-        addRenderableWidget(FlatButton.secondary(x, y, half, tr("litematicaplus.editor.shown", onOff(this.placement.enabled())),
-                button -> {
+        addRenderableWidget(FlatButton.toggle(x, y, half, tr("litematicaplus.placements.enabled"),
+                this.placement::enabled, button -> {
                     manager().setEnabled(this.placement, !this.placement.enabled());
                     rebuildWidgets();
                 }));
-        addRenderableWidget(FlatButton.secondary(secondX, y, lastHalf,
-                tr("litematicaplus.editor.locked", onOff(this.placement.locked())), button -> {
+        addRenderableWidget(FlatButton.toggle(secondX, y, lastHalf, tr("litematicaplus.placements.locked"),
+                this.placement::locked, button -> {
                     manager().setLocked(this.placement, !this.placement.locked());
                     rebuildWidgets();
                 }));
         y += ROW;
-        this.paste = addRenderableWidget(FlatButton.secondary(x, y, half,
+        if (y + ROW * 3 + 8 <= this.height) {
+            LayerRange layer = GhostEngine.get().layer();
+            int btn = 22;
+            int modeW = inner - btn * 2 - Theme.GAP * 2;
+            addRenderableWidget(FlatButton.secondary(x, y, modeW, tr("litematicaplus.layer.mode_button",
+                    tr("litematicaplus.layer.mode." + layer.mode().name().toLowerCase(Locale.ROOT))), button -> {
+                        ToolController.get().cycleLayerMode(this.minecraft);
+                        rebuildWidgets();
+                    }));
+            addRenderableWidget(FlatButton.secondary(x + modeW + Theme.GAP, y, btn, Component.literal("-"), button -> {
+                ToolController.get().shiftLayer(this.minecraft, -1);
+                rebuildWidgets();
+            }));
+            addRenderableWidget(FlatButton.secondary(x + modeW + btn + Theme.GAP * 2, y, btn, Component.literal("+"),
+                    button -> {
+                        ToolController.get().shiftLayer(this.minecraft, 1);
+                        rebuildWidgets();
+                    }));
+            y += ROW;
+        }
+        this.paste = addRenderableWidget(FlatButton.secondary(x, y, third,
                 tr(this.pasteArmed > 0 ? "litematicaplus.placements.paste_confirm" : "litematicaplus.placements.paste"),
                 button -> {
                     if (this.pasteArmed > 0) {
@@ -164,7 +233,11 @@ public final class PlacementEditorScreen extends Screen {
                     }
                 }).withWarning(() -> this.pasteArmed > 0));
         this.paste.active = pasteAvailable();
-        addRenderableWidget(FlatButton.secondary(secondX, y, lastHalf, tr("litematicaplus.editor.menu"),
+        this.undoButton = addRenderableWidget(FlatButton.secondary(x + third + Theme.GAP, y, third,
+                tr("litematicaplus.editor.undo"), button -> undo()).withHint(tr("litematicaplus.editor.undo.tip")));
+        this.undoButton.active = editable && !this.history.isEmpty();
+        addRenderableWidget(FlatButton.secondary(x + (third + Theme.GAP) * 2, y, lastThird,
+                tr("litematicaplus.editor.menu"),
                 button -> this.minecraft.gui.setScreen(new HubScreen(null, HubScreen.Tab.PLACEMENTS))));
         y += ROW;
         addRenderableWidget(FlatButton.primary(x, y, inner, tr("litematicaplus.editor.done"), button -> onClose()));
@@ -181,8 +254,11 @@ public final class PlacementEditorScreen extends Screen {
     private void coordinate(int x, int y, int width, int axis, boolean editable) {
         Stepper field = new Stepper(x, y, width, Component.literal(axis == 0 ? "X" : axis == 1 ? "Y" : "Z"),
                 () -> axis == 0 ? this.placement.x() : axis == 1 ? this.placement.y() : this.placement.z(),
-                value -> manager().move(this.placement, axis == 0 ? value : this.placement.x(),
-                        axis == 1 ? value : this.placement.y(), axis == 2 ? value : this.placement.z()),
+                value -> {
+                    recordUndo();
+                    manager().move(this.placement, axis == 0 ? value : this.placement.x(),
+                            axis == 1 ? value : this.placement.y(), axis == 2 ? value : this.placement.z());
+                },
                 -30000000, 30000000, 1).field();
         field.active = editable;
         field.setTooltip(Tooltip.create(tr("litematicaplus.editor.coordinate_tip")));
@@ -190,13 +266,14 @@ public final class PlacementEditorScreen extends Screen {
     }
 
     private void nudgeButton(int x, int y, int width, String label, int right, int up, int forward, boolean editable) {
-        FlatButton button = addRenderableWidget(FlatButton.secondary(x, y, width, Component.literal(label),
+        Direction direction = direction(right, up, forward);
+        String axisTag = direction.getAxis().getName().toUpperCase(Locale.ROOT)
+                + (direction.getAxisDirection() == Direction.AxisDirection.POSITIVE ? "+" : "-");
+        String shown = up == 0 ? label + " " + axisTag : label;
+        FlatButton button = addRenderableWidget(FlatButton.secondary(x, y, width, Component.literal(shown),
                 pressed -> nudge(right, up, forward, pressed.shiftHeld() ? 10 : 1)));
         button.active = editable;
-        Direction direction = direction(right, up, forward);
-        button.setTooltip(Tooltip.create(tr("litematicaplus.editor.nudge_tip",
-                direction.getAxis().getName().toUpperCase(Locale.ROOT)
-                        + (direction.getAxisDirection() == Direction.AxisDirection.POSITIVE ? "+" : "-"))));
+        button.setTooltip(Tooltip.create(tr("litematicaplus.editor.nudge_tip", axisTag)));
     }
 
     private Direction forward() {
@@ -221,6 +298,7 @@ public final class PlacementEditorScreen extends Screen {
         if (!editable()) {
             return;
         }
+        recordUndo();
         Direction direction = direction(right, up, forward);
         int amount = step() * multiplier;
         manager().move(this.placement, this.placement.x() + direction.getStepX() * amount,
@@ -262,12 +340,12 @@ public final class PlacementEditorScreen extends Screen {
             }
         }
         double tan = tanHalfFov();
-        double freeWidth = Math.max(80.0, this.width - PANEL_WIDTH);
+        double freeWidth = Math.max(80.0, this.width - this.panelWidth);
         double spanZ = (maxZ - minZ + 1) / 2.0 + 4.0;
         double spanX = (maxX - minX + 1) / 2.0 + 4.0;
         double distance = Math.max(spanZ / tan, spanX / (tan * freeWidth / this.height)) * 1.1;
         double unitsPerPixel = 2.0 * distance * tan / this.height;
-        TopView.enable((minX + maxX + 1) / 2.0 + PANEL_WIDTH / 2.0 * unitsPerPixel, maxY + 1.0,
+        TopView.enable((minX + maxX + 1) / 2.0 + this.panelWidth / 2.0 * unitsPerPixel, maxY + 1.0,
                 (minZ + maxZ + 1) / 2.0, distance);
     }
 
@@ -301,11 +379,16 @@ public final class PlacementEditorScreen extends Screen {
             if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && editable()) {
                 this.dragAnchor = planeHit(event.x(), event.y());
                 this.dragOrigin = this.placement.origin();
+                this.dragRecorded = false;
                 this.dragging = this.dragAnchor != null;
                 return true;
             }
-            if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT && TopView.active()) {
-                this.panning = true;
+            if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
+                if (TopView.active()) {
+                    this.panning = true;
+                } else {
+                    this.looking = true;
+                }
                 return true;
             }
             return true;
@@ -320,8 +403,13 @@ public final class PlacementEditorScreen extends Screen {
             if (hit != null) {
                 double moveX = Math.max(-MAX_DRAG, Math.min(MAX_DRAG, hit.x - this.dragAnchor.x));
                 double moveZ = Math.max(-MAX_DRAG, Math.min(MAX_DRAG, hit.z - this.dragAnchor.z));
-                manager().move(this.placement, this.dragOrigin.getX() + (int) Math.round(moveX), this.dragOrigin.getY(),
-                        this.dragOrigin.getZ() + (int) Math.round(moveZ));
+                int nx = this.dragOrigin.getX() + (int) Math.round(moveX);
+                int nz = this.dragOrigin.getZ() + (int) Math.round(moveZ);
+                if (!this.dragRecorded && (nx != this.placement.x() || nz != this.placement.z())) {
+                    recordUndo();
+                    this.dragRecorded = true;
+                }
+                manager().move(this.placement, nx, this.dragOrigin.getY(), nz);
             }
             return true;
         }
@@ -330,13 +418,23 @@ public final class PlacementEditorScreen extends Screen {
             TopView.pan(-dx * unitsPerPixel, -dy * unitsPerPixel);
             return true;
         }
+        if (this.looking && !TopView.active() && this.minecraft.player != null) {
+            this.minecraft.player.turn(dx * 5.0, dy * 5.0);
+            return true;
+        }
         return super.mouseDragged(event, dx, dy);
     }
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        boolean wasLooking = this.looking;
         this.dragging = false;
         this.panning = false;
+        this.looking = false;
+        this.dragRecorded = false;
+        if (wasLooking) {
+            rebuildWidgets();
+        }
         return super.mouseReleased(event);
     }
 
@@ -378,6 +476,7 @@ public final class PlacementEditorScreen extends Screen {
         if (focused != null) {
             focused.cancel();
         }
+        recordUndo();
         manager().move(this.placement, numbers.get(0), numbers.get(1), numbers.get(2));
         return true;
     }
@@ -393,6 +492,10 @@ public final class PlacementEditorScreen extends Screen {
             onClose();
             return true;
         }
+        if (key == InputConstants.KEY_Z && event.hasControlDown() && !typing) {
+            undo();
+            return true;
+        }
         if (event.isPaste() || key == InputConstants.KEY_V && this.minecraft.hasControlDown()) {
             return pasteCoordinates();
         }
@@ -400,21 +503,40 @@ public final class PlacementEditorScreen extends Screen {
             return super.keyPressed(event);
         }
         int multiplier = event.hasShiftDown() ? 10 : 1;
+        if (getFocused() == null) {
+            switch (key) {
+                case InputConstants.KEY_LEFT -> {
+                    nudge(-1, 0, 0, multiplier);
+                    return true;
+                }
+                case InputConstants.KEY_RIGHT -> {
+                    nudge(1, 0, 0, multiplier);
+                    return true;
+                }
+                case InputConstants.KEY_UP -> {
+                    nudge(0, 0, 1, multiplier);
+                    return true;
+                }
+                case InputConstants.KEY_DOWN -> {
+                    nudge(0, 0, -1, multiplier);
+                    return true;
+                }
+                default -> { }
+            }
+        }
         switch (key) {
-            case InputConstants.KEY_LEFT -> nudge(-1, 0, 0, multiplier);
-            case InputConstants.KEY_RIGHT -> nudge(1, 0, 0, multiplier);
-            case InputConstants.KEY_UP -> nudge(0, 0, 1, multiplier);
-            case InputConstants.KEY_DOWN -> nudge(0, 0, -1, multiplier);
             case InputConstants.KEY_PAGEUP -> nudge(0, 1, 0, multiplier);
             case InputConstants.KEY_PAGEDOWN -> nudge(0, -1, 0, multiplier);
             case InputConstants.KEY_R -> {
                 if (editable()) {
+                    recordUndo();
                     rotate();
                     rebuildWidgets();
                 }
             }
             case InputConstants.KEY_M -> {
                 if (editable()) {
+                    recordUndo();
                     mirror();
                     rebuildWidgets();
                 }
@@ -472,10 +594,10 @@ public final class PlacementEditorScreen extends Screen {
         int mouseX = graphics.mouseX();
         int mouseY = graphics.mouseY();
         graphics.fill(this.panelX, 0, this.width, this.height, Theme.HUD_BACKGROUND);
-        graphics.fill(this.panelX, 0, this.panelX + 1, this.height, Theme.BORDER);
+        graphics.fill(this.panelX, 0, this.panelX + 1, this.height, Theme.MENU_BORDER);
         int x = this.panelX + PANEL_PADDING;
-        int inner = PANEL_WIDTH - PANEL_PADDING * 2;
-        Ui.clipped(graphics, this.font, this.placement.name(), x + 6, 6, inner - 6, Theme.TEXT_BRIGHT);
+        int inner = this.panelWidth - PANEL_PADDING * 2;
+        Ui.clipped(graphics, this.font, this.placement.name(), x, 6, inner, Theme.TEXT_BRIGHT);
         PlacementRuntime runtime = GhostEngine.get().runtime(this.placement.id());
         PlacementVolume volume = runtime == null ? null : runtime.volume();
         if (this.placement.loadState() == SchematicPlacement.LoadState.FAILED) {
@@ -485,7 +607,7 @@ public final class PlacementEditorScreen extends Screen {
                     x, 18, Theme.TEXT_DIM, false);
         } else {
             double progress = runtime.progress();
-            Ui.progress(graphics, x, 17, inner, 4, progress, progress >= 0.9999 ? Theme.SUCCESS : Theme.ACCENT);
+            Ui.progress(graphics, x, 17, inner, 4, progress, progress >= 0.9999 ? Theme.SUCCESS : Theme.MENU_ACCENT);
             long correct = runtime.count(MismatchType.CORRECT);
             long total = runtime.totalBlocks();
             String text = this.progressText.stale(null, Double.doubleToLongBits(progress), correct, total)

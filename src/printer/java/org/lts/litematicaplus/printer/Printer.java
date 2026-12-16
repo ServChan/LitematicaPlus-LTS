@@ -63,7 +63,7 @@ public final class Printer {
             FAILED.values().removeIf(until -> until < now);
         }
         int failures = 0;
-        for (GhostEngine.Mismatch target : targets(player, config)) {
+        for (GhostEngine.Mismatch target : targets(minecraft, player, config, rangeSquared)) {
             if (target.distanceSquared() > rangeSquared) {
                 break;
             }
@@ -72,7 +72,7 @@ public final class Printer {
             if (until != null && until >= now || !player.isWithinBlockInteractionRange(pos, 0.0)) {
                 continue;
             }
-            switch (EasyPlace.actAt(minecraft, pos)) {
+            switch (EasyPlace.actAt(minecraft, pos, () -> PrinterConfig.current().enabled && !AxiomBridge.pausesInput())) {
                 case ACTED -> {
                     FAILED.remove(pos);
                     actions++;
@@ -90,32 +90,41 @@ public final class Printer {
         }
     }
 
-    private static List<GhostEngine.Mismatch> targets(LocalPlayer player, LitematicaPlusConfig config) {
+    private static List<GhostEngine.Mismatch> targets(Minecraft minecraft, LocalPlayer player,
+            LitematicaPlusConfig config, double rangeSquared) {
         boolean[] missing = new boolean[MismatchType.VALUES.length];
         missing[MismatchType.MISSING.ordinal()] = true;
+        missing[MismatchType.WRONG_BLOCK.ordinal()] = true;
         boolean[] fixes = new boolean[MismatchType.VALUES.length];
-        fixes[MismatchType.WRONG_STATE.ordinal()] = config.easyPlaceFinishStates;
-        fixes[MismatchType.WRONG_BLOCK.ordinal()] = config.breakWrongBlocks;
-        boolean anyFix = config.easyPlaceFinishStates || config.breakWrongBlocks;
+        fixes[MismatchType.WRONG_STATE.ordinal()] = config.easyPlaceFinishStates || config.breakWrongBlocks;
+        fixes[MismatchType.WRONG_BLOCK.ordinal()] = config.breakWrongBlocks || config.terrainAutoReplace
+                || config.easyPlaceFinishStates;
+        boolean anyFix = fixes[MismatchType.WRONG_STATE.ordinal()] || fixes[MismatchType.WRONG_BLOCK.ordinal()];
         Vec3 eye = player.getEyePosition();
+        ClientLevel level = minecraft.level;
         Reference2LongMap<Item> carried = player.hasInfiniteMaterials() ? null
                 : MaterialList.countTopLevel(player.getInventory());
         GhostEngine engine = GhostEngine.get();
         List<GhostEngine.Mismatch> found = new ArrayList<>();
         for (PlacementRuntime runtime : engine.runtimes()) {
-            if (runtime.volume() == null || !runtime.placement().enabled()) {
+            if (!runtime.hasCurrentVolume() || !runtime.placement().enabled()) {
                 continue;
             }
-            if (carried == null) {
-                found.addAll(engine.nearestMismatches(runtime, eye, MISSING_LIMIT, missing));
-            } else {
-                boolean[] filter = filter(runtime.volume().palette(), carried, config);
-                if (filter != null) {
-                    found.addAll(engine.nearestMismatches(runtime, eye, MISSING_LIMIT, missing, filter));
-                }
+            boolean[] palette = carried == null ? null : filter(runtime.volume().palette(), carried, config);
+            if (carried == null || palette != null) {
+                found.addAll(engine.nearestMismatches(runtime, eye, MISSING_LIMIT, missing, palette, (pos, wanted) ->
+                        pos.distToCenterSqr(eye.x, eye.y, eye.z) <= rangeSquared && level.isLoaded(pos)
+                                && level.getBlockState(pos).canBeReplaced()));
             }
             if (anyFix) {
-                found.addAll(engine.nearestMismatches(runtime, eye, FIX_LIMIT, fixes));
+                found.addAll(engine.nearestMismatches(runtime, eye, FIX_LIMIT, fixes, null, (pos, wanted) -> {
+                    if (pos.distToCenterSqr(eye.x, eye.y, eye.z) > rangeSquared || !level.isLoaded(pos)) {
+                        return false;
+                    }
+                    BlockState actual = level.getBlockState(pos);
+                    return (!actual.canBeReplaced() || actual.getBlock() == wanted.getBlock())
+                            && EasyPlace.printerRepairCandidate(minecraft, pos, wanted);
+                }));
             }
         }
         found.sort(Comparator.comparingDouble(GhostEngine.Mismatch::distanceSquared));

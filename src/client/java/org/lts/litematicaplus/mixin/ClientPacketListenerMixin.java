@@ -2,9 +2,11 @@ package org.lts.litematicaplus.mixin;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
 import net.minecraft.network.protocol.game.ClientboundOpenSignEditorPacket;
 import org.lts.litematicaplus.tool.BlockEntityAssist;
+import org.lts.litematicaplus.tool.StripLogs;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -12,6 +14,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ClientPacketListener.class)
 public abstract class ClientPacketListenerMixin {
+    @Inject(method = "handleContainerSetSlot", at = @At("RETURN"))
+    private void litematicaplus$confirmLogUse(ClientboundContainerSetSlotPacket packet, CallbackInfo ci) {
+        StripLogs.verifySlot((ClientPacketListener) (Object) this, packet.getContainerId(), packet.getSlot(), packet.getItem());
+    }
+
     @Inject(method = "handleOpenSignEditor", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V",
             shift = At.Shift.AFTER), cancellable = true)

@@ -1,5 +1,6 @@
 package org.lts.litematicaplus.gui;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -13,6 +14,7 @@ import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.InputWithModifiers;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 
 public final class FlatButton extends AbstractButton {
     public enum Style {
@@ -31,6 +33,10 @@ public final class FlatButton extends AbstractButton {
     private BooleanSupplier warning = () -> false;
     private boolean shiftHeld;
     private Component hint;
+    private Component unavailableBadge;
+    private Component displayLabel;
+    private boolean compactBadge;
+    private List<FormattedCharSequence> toggleLines;
     private Supplier<Component> detail = Component::empty;
     private final TextMemo label = new TextMemo();
     private final TextMemo fitted = new TextMemo();
@@ -48,6 +54,21 @@ public final class FlatButton extends AbstractButton {
         return this;
     }
 
+    FlatButton withDisplayLabel(Component text) {
+        this.displayLabel = text;
+        updateTooltip();
+        return this;
+    }
+
+    FlatButton withCompactBadge() {
+        this.compactBadge = true;
+        return this;
+    }
+
+    boolean hasUnavailableHint() {
+        return !this.active && this.unavailableBadge != null && this.hint != null;
+    }
+
     private void updateTooltip() {
         Component message = getMessage();
         int reserved = switch (this.style) {
@@ -58,7 +79,7 @@ public final class FlatButton extends AbstractButton {
         Font font = Minecraft.getInstance().font;
         int labelWidth = this.style == Style.NAV_GROUP ? font.width(message.getString().toUpperCase(Locale.ROOT))
                 : font.width(message);
-        boolean clipped = labelWidth > getWidth() - reserved;
+        boolean clipped = this.displayLabel != null || labelWidth > getWidth() - reserved;
         if (this.hint != null) {
             setTooltip(Tooltip.create(clipped ? message.copy().append("\n").append(this.hint) : this.hint));
         } else {
@@ -83,6 +104,30 @@ public final class FlatButton extends AbstractButton {
         FlatButton button = new FlatButton(x, y, width, Theme.CONTROL_HEIGHT, message, Style.TOGGLE, action);
         button.state = state;
         return button;
+    }
+
+    static int wrappedToggleHeight(Font font, Component label, int width) {
+        int lines = wrappedToggleLines(font, label, width).size();
+        return lines <= 1 ? Theme.CONTROL_HEIGHT : 8 + Math.min(3, lines) * 9;
+    }
+
+    private static List<FormattedCharSequence> wrappedToggleLines(Font font, Component label, int width) {
+        return font.split(label, Math.max(12, width - 54));
+    }
+
+    static FlatButton wrappedToggle(int x, int y, int width, Component label, BooleanSupplier state,
+            Consumer<FlatButton> action) {
+        Font font = Minecraft.getInstance().font;
+        FlatButton button = new FlatButton(x, y, width, wrappedToggleHeight(font, label, width), label, Style.TOGGLE,
+                action);
+        button.state = state;
+        button.toggleLines = wrappedToggleLines(font, label, width);
+        return button;
+    }
+
+    FlatButton withUnavailableBadge(Component text) {
+        this.unavailableBadge = text;
+        return this;
     }
 
     public boolean isToggle() {
@@ -157,19 +202,25 @@ public final class FlatButton extends AbstractButton {
                 if (hovered) {
                     graphics.fill(x, y, x + 2, y + height, Theme.MENU_ACCENT);
                 }
+                int pad = width < 72 ? 4 : 8;
                 if (height >= 30) {
-                    graphics.text(font, fit(font, width - 16), x + 8, y + 6, Theme.TEXT_BRIGHT, true);
-                    Ui.clipped(graphics, font, this.detail.get().getString(), x + 8, y + 18, width - 15, Theme.TEXT_DIM);
+                    graphics.text(font, fit(font, width - pad * 2), x + pad, y + 6, Theme.TEXT_BRIGHT, true);
+                    Ui.clipped(graphics, font, this.detail.get().getString(), x + pad, y + 18,
+                            width - pad * 2, Theme.TEXT_DIM);
                 } else {
-                    graphics.text(font, fit(font, width - 16), x + 8, textY, Theme.TEXT_BRIGHT, true);
+                    graphics.text(font, fit(font, width - pad * 2), x + pad, textY, Theme.TEXT_BRIGHT, true);
                 }
             }
             case TOGGLE -> {
-                Component badge = Component.translatable(on ? "options.on" : "options.off");
+                boolean unavailable = !this.active && this.unavailableBadge != null;
+                Component badge = unavailable ? this.unavailableBadge : Component.translatable(on ? "options.on" : "options.off");
                 int minSwitch = Math.max(30, font.width(badge) + 10);
                 int switchWidth = Math.min(44, Math.max(minSwitch, Math.min(44, width / 3)));
                 if (switchWidth > width - 20) {
                     switchWidth = Math.max(22, width / 2);
+                }
+                if (this.compactBadge) {
+                    switchWidth = Math.min(switchWidth, 18);
                 }
                 int switchX = x + width - switchWidth;
                 graphics.fill(x, y, switchX, y + height, hovered ? Theme.MENU_HOVER : Theme.MENU_PANEL);
@@ -178,15 +229,24 @@ public final class FlatButton extends AbstractButton {
                 if (this.active && on) {
                     graphics.fill(x + 1, y + 1, x + 3, y + height - 1, Theme.TOGGLE_ON_BORDER);
                 }
-                graphics.text(font, fit(font, switchX - x - 10), x + 6, textY,
-                        !this.active ? Theme.TEXT_DISABLED : on ? Theme.TEXT_BRIGHT : Theme.TEXT, false);
+                int labelColor = !this.active ? Theme.TEXT_DISABLED : on ? Theme.TEXT_BRIGHT : Theme.TEXT;
+                if (this.toggleLines == null || this.toggleLines.size() <= 1) {
+                    graphics.text(font, fit(font, switchX - x - 10), x + 6, textY, labelColor, false);
+                } else {
+                    int lines = Math.min(3, this.toggleLines.size());
+                    int labelTop = y + (height - lines * 9) / 2;
+                    for (int i = 0; i < lines; i++) {
+                        graphics.text(font, this.toggleLines.get(i), x + 6, labelTop + i * 9, labelColor, false);
+                    }
+                }
                 int badgeFill = !this.active ? Theme.MENU_PANEL
                         : on ? Theme.TOGGLE_ON_BG : hovered ? Theme.MENU_CONTROL : Theme.TOGGLE_OFF_BG;
                 int badgeBorder = !this.active ? Theme.MENU_BORDER
                         : on ? Theme.TOGGLE_ON_BORDER : hovered ? Theme.BORDER_STRONG : Theme.TOGGLE_OFF_BORDER;
                 graphics.fill(switchX, y, x + width, y + height, badgeFill);
                 graphics.outline(switchX, y, switchWidth, height, badgeBorder);
-                graphics.text(font, badge, switchX + (switchWidth - font.width(badge)) / 2, textY,
+                String badgeText = font.width(badge) + 2 <= switchWidth ? badge.getString() : on && !unavailable ? "+" : "-";
+                graphics.text(font, badgeText, switchX + (switchWidth - font.width(badgeText)) / 2, textY,
                         !this.active ? Theme.TEXT_DISABLED : on ? Theme.SUCCESS : Theme.TEXT_DIM, on && this.active);
             }
             default -> {
@@ -229,25 +289,18 @@ public final class FlatButton extends AbstractButton {
     }
 
     private void centered(GuiGraphicsExtractor graphics, Font font, int x, int width, int y, int color) {
-        String shown = fit(font, width - 8);
+        String shown = fit(font, width - (width <= 16 ? 2 : 8));
         graphics.text(font, shown, x + (width - font.width(shown)) / 2, y, color, color != Theme.MENU_ACCENT_INK);
     }
 
     private String label() {
-        Component message = getMessage();
+        Component message = this.displayLabel != null ? this.displayLabel : getMessage();
         return this.label.stale(message) ? this.label.set(message.getString()) : this.label.text();
     }
 
     private String fit(Font font, int width) {
         String text = label();
-        return this.fitted.stale(text, width, 0L, 0L) ? this.fitted.set(shorten(font, text, width)) : this.fitted.text();
-    }
-
-    private static String shorten(Font font, String label, int width) {
-        if (font.width(label) <= width) {
-            return label;
-        }
-        return font.plainSubstrByWidth(label, Math.max(0, width - 6)) + "..";
+        return this.fitted.stale(text, width, 0L, 0L) ? this.fitted.set(Ui.fit(font, text, width)) : this.fitted.text();
     }
 
     @Override

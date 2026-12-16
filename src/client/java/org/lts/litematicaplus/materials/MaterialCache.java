@@ -52,10 +52,6 @@ public final class MaterialCache {
         return index < 0 ? choices.getFirst() : choices.get(Math.floorMod(index + (previous ? -1 : 1), choices.size()));
     }
 
-    static Snapshot get() {
-        return get(collectionTarget());
-    }
-
     static Snapshot get(SchematicPlacement placement) {
         Minecraft minecraft = Minecraft.getInstance();
         long now = TickQueue.now();

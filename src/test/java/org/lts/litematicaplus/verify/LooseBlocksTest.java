@@ -64,6 +64,10 @@ class LooseBlocksTest {
         assertFalse(StateComparator.get().sameGroup(Blocks.COBBLESTONE_WALL, Blocks.STONE_BRICK_WALL));
         assertEquals(MismatchType.WRONG_BLOCK,
                 compare(Blocks.COBBLESTONE_WALL.defaultBlockState(), Blocks.MOSSY_COBBLESTONE_WALL.defaultBlockState(), true));
+        assertEquals(MismatchType.WRONG_BLOCK,
+                compare(Blocks.BLACKSTONE_WALL.defaultBlockState(), Blocks.POLISHED_BLACKSTONE_WALL.defaultBlockState(), true));
+        assertEquals(MismatchType.WRONG_BLOCK,
+                compare(Blocks.BLACKSTONE_WALL.defaultBlockState(), Blocks.COBBLESTONE_WALL.defaultBlockState(), false));
         assertFalse(Substitutes.accepts(Blocks.COBBLESTONE_WALL.defaultBlockState(),
                 Blocks.STONE_BRICK_WALL.defaultBlockState()));
     }

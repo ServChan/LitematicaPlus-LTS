@@ -108,8 +108,8 @@ public final class SlotLockStrip extends AbstractWidget {
         int cell = cell();
         int left = stripLeft();
         int textY = y + (height - 8) / 2;
-        graphics.fill(x, y, left - GAP, y + height, Theme.SURFACE);
-        graphics.outline(x, y, left - GAP - x, height, Theme.BORDER);
+        graphics.fill(x, y, left - GAP, y + height, Theme.MENU_PANEL);
+        graphics.outline(x, y, left - GAP - x, height, Theme.MENU_BORDER);
         Ui.clipped(graphics, font, getMessage().getString(), x + 8, textY, left - GAP - x - 12, Theme.TEXT);
         int hovered = isHovered() ? slotAt(mouseX) : -1;
         int cellTop = y + (height - cell) / 2;

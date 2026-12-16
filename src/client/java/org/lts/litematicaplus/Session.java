@@ -27,6 +27,7 @@ public final class Session {
     private static boolean dirty;
     private static boolean restoring;
     private static int saveCooldown;
+    private static int retryCooldown;
 
     private Session() {
     }
@@ -57,6 +58,10 @@ public final class Session {
         if (dirty && --saveCooldown <= 0) {
             flush();
         }
+        if (--retryCooldown <= 0) {
+            retryCooldown = 100;
+            SessionStore.get().retryPending();
+        }
     }
 
     public static void flush() {
@@ -73,6 +78,8 @@ public final class Session {
         if (!scope.isEmpty()) {
             dirty = false;
             SessionStore.get().saveBlocking(scope, snapshot());
+        } else {
+            SessionStore.get().flushBlocking();
         }
     }
 

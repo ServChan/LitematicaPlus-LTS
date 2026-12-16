@@ -132,15 +132,40 @@ final class HudPanel {
         return Long.toString(count);
     }
 
-    static void draw(GuiGraphicsExtractor graphics, Font font, MaterialHud.State state, int x, int y, float scale) {
-        Layout layout = layout(font, state);
-        graphics.pose().pushMatrix();
-        graphics.pose().translate(x, y);
-        if (scale != 1.0F) {
-            graphics.pose().scale(scale, scale);
+    record FreeBounds(int x, int y, int width, int height, float scale) {
+        static FreeBounds fit(int width, int height, int screenWidth, int screenHeight, float scale, float fx, float fy) {
+            float fitX = Math.max(1, screenWidth - 12) / (float) width;
+            float fitY = Math.max(1, screenHeight - 12) / (float) height;
+            float actual = Math.min(scale, Math.min(fitX, fitY));
+            int w = Math.round(width * actual);
+            int h = Math.round(height * actual);
+            return new FreeBounds(InfoHud.left(screenWidth, w, fx), InfoHud.top(screenHeight, h, fy), w, h, actual);
         }
-        contents(graphics, font, layout);
-        graphics.pose().popMatrix();
+    }
+
+    static FreeBounds drawFree(GuiGraphicsExtractor graphics, Font font, MaterialHud.State state, float fx, float fy) {
+        Layout layout = layout(font, state);
+        FreeBounds bounds = FreeBounds.fit(layout.width(), layout.height(), graphics.guiWidth(), graphics.guiHeight(),
+                MaterialHudConfig.current().scalePercent / 100.0F, fx, fy);
+        draw(graphics, font, layout, bounds.x(), bounds.y(), bounds.scale());
+        return bounds;
+    }
+
+    static void draw(GuiGraphicsExtractor graphics, Font font, MaterialHud.State state, int x, int y, float scale) {
+        draw(graphics, font, layout(font, state), x, y, scale);
+    }
+
+    private static void draw(GuiGraphicsExtractor graphics, Font font, Layout layout, int x, int y, float scale) {
+        graphics.pose().pushMatrix();
+        try {
+            graphics.pose().translate(x, y);
+            if (scale != 1.0F) {
+                graphics.pose().scale(scale, scale);
+            }
+            contents(graphics, font, layout);
+        } finally {
+            graphics.pose().popMatrix();
+        }
     }
 
     private static void contents(GuiGraphicsExtractor graphics, Font font, Layout layout) {

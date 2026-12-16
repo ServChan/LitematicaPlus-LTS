@@ -379,7 +379,7 @@ final class GuideSuite {
     private static void hover(ClientGameTestContext context, String label) {
         int[] center = context.computeOnClient(client -> {
             for (GuiEventListener child : client.gui.screen().children()) {
-                if (child instanceof AbstractWidget widget && widget.visible && widget.getMessage().getString().equals(label)) {
+                if (child instanceof AbstractWidget widget && widget.isVisible() && widget.getMessage().getString().equals(label)) {
                     return new int[] {widget.getX() + widget.getWidth() / 2, widget.getY() + widget.getHeight() / 2};
                 }
             }
@@ -396,7 +396,7 @@ final class GuideSuite {
     private static boolean nextPage(ClientGameTestContext context) {
         Boolean active = context.computeOnClient(client -> {
             for (GuiEventListener child : client.gui.screen().children()) {
-                if (child instanceof AbstractWidget widget && widget.visible && widget.getMessage().getString().equals(">")) {
+                if (child instanceof AbstractWidget widget && widget.isVisible() && widget.getMessage().getString().equals(">")) {
                     return widget.active;
                 }
             }

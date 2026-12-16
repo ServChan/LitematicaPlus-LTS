@@ -1,5 +1,6 @@
 package org.lts.litematicaplus.gametest;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -10,6 +11,7 @@ import java.util.Map;
 import java.util.stream.Stream;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Item;
@@ -19,9 +21,12 @@ import org.lts.litematicaplus.LitematicaPlusConfig;
 import org.lts.litematicaplus.Session;
 import org.lts.litematicaplus.SessionStore;
 import org.lts.litematicaplus.gui.HubScreen;
+import org.lts.litematicaplus.gui.ListPanel;
 import org.lts.litematicaplus.gui.RawMaterialsScreen;
 import org.lts.litematicaplus.materials.MaterialExport;
 import org.lts.litematicaplus.materials.MaterialList;
+import org.lts.litematicaplus.materials.ResourceProject;
+import org.lts.litematicaplus.materials.ResourceProjectStore;
 import org.lts.litematicaplus.mhud.MaterialHud;
 import org.lts.litematicaplus.mhud.StorageIndex;
 import org.lts.litematicaplus.mhud.StorageSearch;
@@ -107,10 +112,12 @@ final class MaterialsSuite {
                 .countItem(Items.GOLD_BLOCK));
         LitematicaPlusGameTest.require(kept == 3, "Put back extra should leave exactly the 3 needed gold blocks, got " + kept);
         marks(context, world, placement, take);
+        switchCollectionTarget(context, world, placement, take);
         context.setScreen(() -> null);
         context.waitTicks(5);
         materialHud(context, world);
         rawMaterials(context, world, placement);
+        resourceProject(context, placement);
         if (System.getProperty("litematicaplus.materialsOnly") != null) {
             context.runOnClient(client -> PlacementManager.get().remove(placement));
             return;
@@ -141,9 +148,140 @@ final class MaterialsSuite {
         context.waitTicks(5);
     }
 
+    private static void resourceProject(ClientGameTestContext context, SchematicPlacement placement) {
+        ResourceProjectStore store = new ResourceProjectStore("placement:" + placement.id());
+        context.setScreen(() -> new HubScreen(null, HubScreen.Tab.MATERIALS));
+        clickResourceControl(context, "open");
+        clickResourceControl(context, "team");
+        for (String collector : List.of("Alex", "Sam")) {
+            clickResourceControl(context, "name");
+            context.getInput().typeChars(collector);
+            clickResourceControl(context, "add");
+        }
+        clickResourceControl(context, "distribute");
+        ResourceProject distributed = store.load().join();
+        ResourceProject.Resource gold = distributed.resource("minecraft:gold_block");
+        LitematicaPlusGameTest.require(gold.required() == 3L && gold.collector().equals("Alex"),
+                "the collection plan should assign the full three-block requirement from the placement");
+        context.takeScreenshot("resource_project_collectors");
+        clickResourceControl(context, "resources");
+        clickProjectRow(context, 0);
+        clickResourceControl(context, "assign");
+        clickProjectRow(context, 2);
+        clickResourceControl(context, "confirm_assign");
+        clickResourceControl(context, "amount");
+        context.getInput().typeChars("2");
+        clickResourceControl(context, "deliver");
+        ResourceProject.Resource delivered = store.load().join().resource(gold.id());
+        LitematicaPlusGameTest.require(delivered.collected() == 2L && delivered.collector().equals("Sam"),
+                "manual assignment and delivery should persist for the same resource");
+        context.takeScreenshot("resource_project_delivered");
+        clickResourceControl(context, "history");
+        context.takeScreenshot("resource_project_history");
+        clickResourceControl(context, "undo");
+        LitematicaPlusGameTest.require(store.load().join().resource(gold.id()).collected() == 0L,
+                "undo should restore the previous collected count");
+        TestUi.clickLabel(context, TestUi.text("gui.back"));
+        clickResourceControl(context, "open");
+        clickProjectRow(context, 0);
+        TestUi.clickLabel(context, "+1");
+        clickResourceControl(context, "export");
+        Path directory = MaterialExport.directory();
+        context.waitFor(client -> {
+            try (Stream<Path> files = Files.list(directory)) {
+                return files.anyMatch(path -> path.getFileName().toString().contains(" - RM_"));
+            } catch (IOException exception) {
+                return false;
+            }
+        }, 200);
+        ResourceProject.Resource reopened = store.load().join().resource(gold.id());
+        LitematicaPlusGameTest.require(reopened.collected() == 1L && reopened.collector().equals("Sam"),
+                "reopening the plan should preserve the assignment and restored count");
+        clickResourceControl(context, "resources");
+        context.getInput().resizeWindow(640, 480);
+        context.waitTicks(10);
+        context.takeScreenshot("resource_project_compact");
+        context.setScreen(() -> null);
+        context.getInput().resizeWindow(854, 480);
+        context.waitTicks(5);
+    }
+
+    private static void clickResourceControl(ClientGameTestContext context, String key) {
+        String label = TestUi.text("litematicaplus.resources." + key);
+        context.waitFor(client -> client.gui.screen().children().stream()
+                .anyMatch(child -> child instanceof AbstractWidget widget
+                        && widget.isVisible() && widget.active && widget.getMessage().getString().equals(label)), 200);
+        TestUi.clickLabel(context, label);
+    }
+
+    private static void clickProjectRow(ClientGameTestContext context, int index) {
+        context.waitFor(client -> client.gui.screen().children().stream()
+                .anyMatch(child -> child instanceof ListPanel<?> list && list.items().size() > index), 200);
+        int[] coordinates = context.computeOnClient(client -> {
+            for (var child : client.gui.screen().children()) {
+                if (child instanceof ListPanel<?> list && list.items().size() > index) {
+                    int scale = client.getWindow().getGuiScale();
+                    return new int[] {(list.getX() + 10) * scale, (list.getY() + 13 + 26 * index) * scale};
+                }
+            }
+            throw new IllegalStateException("Collection plan row not found");
+        });
+        context.getInput().setCursorPos(coordinates[0], coordinates[1]);
+        context.waitTicks(2);
+        context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
+        context.waitTicks(3);
+    }
+
     private static int gold(TestSingleplayerContext world) {
         return world.getServer().computeOnServer(server -> server.getPlayerList().getPlayers().get(0).getInventory()
                 .countItem(Items.GOLD_BLOCK));
+    }
+
+    private static void switchCollectionTarget(ClientGameTestContext context, TestSingleplayerContext world,
+            SchematicPlacement goldPlacement, String take) {
+        RegionBuilder builder = new RegionBuilder("Dirt", 0, 0, 0, 2, 1, 1);
+        builder.set(0, 0, 0, Blocks.DIRT.defaultBlockState());
+        builder.set(1, 0, 0, Blocks.DIRT.defaultBlockState());
+        SchematicMetadata metadata = new SchematicMetadata();
+        metadata.name = "Dirt";
+        metadata.totalBlocks = 2L;
+        SchematicPlacement dirtPlacement = context.computeOnClient(client -> {
+            Path file = PlacementManager.schematicsDirectory().resolve("gametest/dirt.litematic");
+            try {
+                SchematicIo.write(file, new Schematic(metadata, Map.of("Dirt", builder.build())));
+            } catch (IOException exception) {
+                throw new UncheckedIOException(exception);
+            }
+            PlacementManager manager = PlacementManager.get();
+            SchematicPlacement dirt = manager.create(file, BASE.offset(6, 0, 0));
+            manager.select(goldPlacement);
+            return dirt;
+        });
+        LitematicaPlusGameTest.settle(context, dirtPlacement);
+        context.waitTicks(12);
+        TestUi.clickLabel(context, "‹›");
+        context.getInput().setCursorPos(4, 4);
+        context.waitTicks(2);
+        context.takeScreenshot("12e_container_collection_target");
+        TestUi.clickLabel(context, take);
+        context.waitTicks(20);
+        world.getConnection().waitForClientboundPackets();
+        int dirt = world.getServer().computeOnServer(server -> server.getPlayerList().getPlayers().get(0).getInventory()
+                .countItem(Items.DIRT));
+        LitematicaPlusGameTest.require(dirt == 2 && gold(world) == 1,
+                "changing the target should take only the second schematic's materials");
+        context.setScreen(() -> new HubScreen(null, HubScreen.Tab.MATERIALS));
+        context.waitTicks(9);
+        LitematicaPlusGameTest.require(TestUi.hasLabel(context, "‹› " + TestUi.text("litematicaplus.panel.title", dirtPlacement.name())),
+                "the materials tab should retain the chest's collection target");
+        clickProjectRow(context, 0);
+        TestUi.clickLabel(context, TestUi.text("litematicaplus.materials.mark"));
+        boolean correctTarget = context.computeOnClient(client -> PlacementManager.get().selected() == goldPlacement
+                && MaterialList.Entry.ALL == dirtPlacement.collected().getOrDefault(Items.DIRT, 0L)
+                && goldPlacement.collected().isEmpty());
+        LitematicaPlusGameTest.require(correctTarget, "marking dirt must affect only the second placement");
+        context.takeScreenshot("12f_materials_collection_target");
+        context.runOnClient(client -> PlacementManager.get().remove(dirtPlacement));
     }
 
     private static void marks(ClientGameTestContext context, TestSingleplayerContext world, SchematicPlacement placement,

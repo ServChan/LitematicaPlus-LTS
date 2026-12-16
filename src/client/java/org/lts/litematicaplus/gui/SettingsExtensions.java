@@ -9,7 +9,7 @@ import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
 public final class SettingsExtensions {
-    public sealed interface Option permits Toggle, Number {
+    public sealed interface Option permits Toggle, Number, Action, Header {
         String key();
     }
 
@@ -18,6 +18,12 @@ public final class SettingsExtensions {
 
     public record Number(String key, IntSupplier getter, IntConsumer setter, int min, int max, int step)
             implements Option {
+    }
+
+    public record Action(String key, Runnable action) implements Option {
+    }
+
+    public record Header(String key) implements Option {
     }
 
     public record Page(String key, Supplier<List<Option>> options) {

@@ -45,6 +45,9 @@ public final class ContainerHelper {
 
     private static AbstractContainerScreen<?> open;
     private static MaterialPanel panel;
+    private static ContainerHub hub;
+    private static ContainerHub.Storage hubStorage;
+    private static SchematicPlacement panelTarget;
     private static TransferJob job;
     private static int refreshIn;
     private static int seenState;
@@ -66,10 +69,13 @@ public final class ContainerHelper {
             }
             if (open != container) {
                 job = null;
+                hub = null;
             }
             open = container;
+            hubStorage = ContainerHub.installed() ? ContainerMemory.storage(client, container) : null;
             AbstractContainerScreenAccessor bounds = (AbstractContainerScreenAccessor) container;
             panel = MaterialHud.enabled() ? null : new MaterialPanel(client.font, new PanelActions(container));
+            panelTarget = null;
             if (panel != null && LitematicaPlusConfig.current().materialPanel) {
                 panel.layout(container, bounds.litematicaplus$leftPos(), bounds.litematicaplus$topPos(),
                         bounds.litematicaplus$imageWidth(), bounds.litematicaplus$imageHeight());
@@ -101,6 +107,9 @@ public final class ContainerHelper {
                 if (open == current) {
                     open = null;
                     panel = null;
+                    hub = null;
+                    hubStorage = null;
+                    panelTarget = null;
                     job = null;
                     highlighted = new Int2IntOpenHashMap();
                     focusItem = null;
@@ -111,7 +120,26 @@ public final class ContainerHelper {
     }
 
     public static boolean schematicShown() {
-        return PlacementManager.get().announcedSelection() != null;
+        return target() != null;
+    }
+
+    static boolean canUse(SchematicPlacement placement) {
+        LitematicaPlusConfig config = LitematicaPlusConfig.current();
+        return placement != null && (!config.materialHelperFollowsRender || placement.enabled() && config.renderEnabled);
+    }
+
+    private static SchematicPlacement target() {
+        SchematicPlacement selected = MaterialHud.enabled() ? null : MaterialCache.collectionTarget();
+        return canUse(selected) ? selected : PlacementManager.get().announcedSelection();
+    }
+
+    static SchematicPlacement tooltipTarget() {
+        return open == null ? PlacementManager.get().announcedSelection()
+                : job != null ? job.placement() : target();
+    }
+
+    private static SchematicPlacement actionTarget() {
+        return panel != null && panel.visible() ? panelTarget : target();
     }
 
     public static boolean isStorage(Screen screen) {
@@ -145,6 +173,25 @@ public final class ContainerHelper {
 
     private record PanelActions(AbstractContainerScreen<?> screen) implements MaterialPanel.Actions {
         @Override
+        public void changeTarget(boolean previous) {
+            if (panel != null && panel.hubMode()) {
+                if (hub != null) {
+                    hub.cycle(previous);
+                }
+                return;
+            }
+            if (job != null) {
+                return;
+            }
+            List<SchematicPlacement> choices = PlacementManager.get().placements().stream().filter(ContainerHelper::canUse).toList();
+            if (choices.size() > 1) {
+                MaterialCache.selectCollectionTarget(MaterialCache.nextTarget(choices, panelTarget, previous));
+                statusHold = 0;
+                refresh(this.screen);
+            }
+        }
+
+        @Override
         public void takeAll() {
             start(this.screen, TransferJob.Kind.TAKE, null, false);
         }
@@ -161,8 +208,8 @@ public final class ContainerHelper {
 
         @Override
         public void mark(Item item, boolean marked) {
-            SchematicPlacement placement = MaterialCache.get().placement();
-            if (placement == null) {
+            SchematicPlacement placement = actionTarget();
+            if (job != null || !canActOn(placement) || MaterialCache.get(placement).entry(item) == null) {
                 return;
             }
             PlacementManager.get().setCollected(placement, item, marked ? MaterialList.Entry.ALL : 0L);
@@ -176,12 +223,49 @@ public final class ContainerHelper {
             showMarked = !showMarked;
             refresh(this.screen);
         }
+
+        @Override
+        public void openHub() {
+            if (open != this.screen || panel == null || job != null) {
+                return;
+            }
+            boolean enabled = !panel.hubMode();
+            panel.hubMode(enabled);
+            if (enabled) {
+                if (hub == null) {
+                    hub = new ContainerHub(Minecraft.getInstance(), () -> {
+                        if (open == this.screen && panel != null && panel.hubMode()) {
+                            refresh(this.screen);
+                        }
+                    });
+                }
+                hub.open(panelTarget, hubStorage);
+            } else {
+                statusHold = 0;
+                refresh(this.screen);
+            }
+        }
+
+        @Override
+        public void submitToHub(Item item, long amount) {
+            if (open != this.screen || panel == null || !panel.hubMode() || hub == null) {
+                return;
+            }
+            refresh(this.screen);
+            MaterialPanel.Row row = panel.hubRow(item);
+            if (row != null && row.shortfall() == amount) {
+                hub.submit(item, amount, row.here() + row.boxed());
+            }
+        }
     }
 
     private static void start(AbstractContainerScreen<?> screen, TransferJob.Kind kind, Set<Item> only, boolean everything) {
         Minecraft minecraft = Minecraft.getInstance();
         LocalPlayer player = minecraft.player;
         if (player == null || minecraft.gameMode == null || open != screen) {
+            return;
+        }
+        if (panel != null && panel.hubMode()) {
             return;
         }
         if (job != null) {
@@ -192,12 +276,20 @@ public final class ContainerHelper {
             Notify.actionBar("litematicaplus.panel.cursor_busy");
             return;
         }
-        job = new TransferJob(kind, only, everything, screen.getMenu(), player.getInventory());
+        SchematicPlacement placement = actionTarget();
+        if (!canActOn(placement)) {
+            return;
+        }
+        job = new TransferJob(kind, placement, only, everything, screen.getMenu(), player.getInventory());
         if (panel != null) {
             panel.status(Component.translatable(kind == TransferJob.Kind.TAKE ? "litematicaplus.panel.taking"
                     : "litematicaplus.panel.depositing"), Theme.ACCENT);
         }
         refresh(screen);
+    }
+
+    private static boolean canActOn(SchematicPlacement placement) {
+        return canUse(placement) && PlacementManager.get().byId(placement.id()) == placement;
     }
 
     private static void tick(AbstractContainerScreen<?> screen) {
@@ -253,12 +345,19 @@ public final class ContainerHelper {
         seenState = screen.getMenu().getStateId();
         Minecraft minecraft = Minecraft.getInstance();
         LocalPlayer player = minecraft.player;
-        MaterialCache.Snapshot snapshot = MaterialCache.get();
+        SchematicPlacement placement = job == null ? target() : job.placement();
+        MaterialCache.Snapshot snapshot = MaterialCache.get(placement);
+        panelTarget = snapshot.placement();
+        boolean hubMode = panel != null && panel.hubMode() && hub != null;
         Int2IntOpenHashMap marks = new Int2IntOpenHashMap();
         focusStamp++;
-        if (player == null || snapshot.placement() == null) {
+        if (player == null || snapshot.placement() == null && !hubMode) {
             highlighted = marks;
-            panel = null;
+            if (panel != null) {
+                panel.update(Component.translatable("litematicaplus.tab.schematics"), List.of(),
+                        Component.translatable("litematicaplus.overview.empty_title"), false, false, job != null,
+                        0, false, false);
+            }
             return;
         }
         Reference2LongOpenHashMap<Item> here = new Reference2LongOpenHashMap<>();
@@ -292,6 +391,10 @@ public final class ContainerHelper {
         if (panel == null || !panel.visible()) {
             return;
         }
+        if (hubMode) {
+            refreshHub(here, boxed);
+            return;
+        }
         List<MaterialPanel.Row> rows = new ArrayList<>();
         boolean canDeposit = false;
         int markedCount = 0;
@@ -314,15 +417,40 @@ public final class ContainerHelper {
                 .thenComparing(Comparator.comparingLong(MaterialPanel.Row::shortfall).reversed()));
         boolean canTake = rows.stream().anyMatch(row -> !row.marked() && (row.here() > 0L || row.boxed() > 0L));
         boolean anyMissing = snapshot.entries().stream().anyMatch(entry -> entry.missing() > 0L);
-        Component empty = Component.translatable(markedCount > 0 && !showMarked ? "litematicaplus.panel.empty.marked"
-                : anyMissing ? "litematicaplus.panel.empty.have_all" : "litematicaplus.panel.empty.complete");
+        Component empty = Component.translatable(switch (placement.loadState()) {
+            case FAILED -> "litematicaplus.state.failed_title";
+            case LOADING -> "litematicaplus.state.loading_title";
+            case READY -> markedCount > 0 && !showMarked ? "litematicaplus.panel.empty.marked"
+                    : anyMissing ? "litematicaplus.panel.empty.have_all" : "litematicaplus.panel.empty.complete";
+        });
+        boolean canSwitch = PlacementManager.get().placements().stream().filter(ContainerHelper::canUse).limit(2).count() > 1;
         panel.update(Component.translatable("litematicaplus.panel.title", snapshot.placement().name()), rows, empty,
-                canTake, canDeposit, job != null, markedCount, showMarked);
+                canTake, canDeposit, job != null, markedCount, showMarked, canSwitch);
         if (job == null && statusHold <= 0) {
             long useful = rows.stream().filter(row -> !row.marked() && row.here() > 0L).count();
             long needed = rows.stream().filter(row -> !row.marked()).count();
             panel.status(Component.translatable("litematicaplus.panel.summary", needed, useful), Theme.TEXT_DIM);
         }
+    }
+
+    private static void refreshHub(Reference2LongOpenHashMap<Item> here, Reference2LongOpenHashMap<Item> boxed) {
+        List<MaterialPanel.Row> rows = new ArrayList<>();
+        boolean alreadyCredited = false;
+        for (Item item : hub.remaining().keySet()) {
+            long direct = here.getLong(item);
+            long packed = boxed.getLong(item);
+            long count = hub.count(item, direct + packed);
+            if (count > 0) {
+                rows.add(new MaterialPanel.Row(item, new ItemStack(item), MaterialList.name(item), count,
+                        count, 0, direct, packed, false, 0));
+            } else if (direct + packed > 0) {
+                alreadyCredited = true;
+            }
+        }
+        rows.sort(Comparator.comparing(MaterialPanel.Row::name));
+        panel.update(hub.title(), rows, alreadyCredited ? ContainerHub.label("already_credited") : hub.empty(),
+                false, false, hub.busy(), 0, false, hub.canSwitch());
+        panel.status(hub.status(), Theme.TEXT_DIM);
     }
 
     private static void highlight(AbstractContainerScreen<?> screen, GuiGraphicsExtractor graphics) {

@@ -37,7 +37,7 @@ final class TestUi {
                 if (client.gui.screen() != null) {
                     names.append(client.gui.screen().getClass().getSimpleName()).append(": ");
                     for (GuiEventListener child : client.gui.screen().children()) {
-                        if (child instanceof AbstractWidget widget && widget.visible) {
+                        if (child instanceof AbstractWidget widget && widget.isVisible()) {
                             names.append('[').append(widget.getMessage().getString()).append("] ");
                         }
                     }
@@ -60,7 +60,7 @@ final class TestUi {
             }
             int[] found = null;
             for (GuiEventListener child : client.gui.screen().children()) {
-                if (child instanceof AbstractWidget widget && widget.visible
+                if (child instanceof AbstractWidget widget && widget.isVisible()
                         && widget.getMessage().getString().equals(label)) {
                     found = new int[] {widget.getX() + widget.getWidth() / 2, widget.getY() + widget.getHeight() / 2};
                     if (!last) {

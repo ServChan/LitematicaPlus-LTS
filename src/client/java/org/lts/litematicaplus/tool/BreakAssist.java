@@ -1,7 +1,7 @@
 package org.lts.litematicaplus.tool;
 
-import java.util.HashSet;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -33,20 +33,22 @@ public final class BreakAssist {
     private static final int TERRAIN_MAX_TICKS = 40;
     private static final int GENERAL_MAX_TICKS = 600;
     private static final int GENERAL_GRACE_TICKS = 20;
-    private static final Set<BlockPos> CLEARING = new HashSet<>();
+    private static Job activeJob;
     private static boolean bypassGuard;
-    private static boolean manual;
+
+    private record Job(LocalPlayer player, ClientLevel level, BlockPos pos, BlockState original, BlockState target,
+                       BooleanSupplier permitted, Runnable finished) {}
 
     private BreakAssist() {
     }
 
     public static void clear() {
-        CLEARING.clear();
+        activeJob = null;
         bypassGuard = false;
     }
 
     public static boolean clearing(BlockPos pos) {
-        return CLEARING.contains(pos);
+        return activeJob != null && activeJob.pos().equals(pos);
     }
 
     public static boolean eligible(ClientLevel level, BlockPos pos, BlockState world, BlockState target,
@@ -92,7 +94,7 @@ public final class BreakAssist {
     }
 
     public static boolean active() {
-        return !CLEARING.isEmpty();
+        return activeJob != null;
     }
 
     public static boolean busy(Minecraft minecraft) {
@@ -103,70 +105,88 @@ public final class BreakAssist {
     }
 
     public static void yieldTo(Minecraft minecraft) {
-        if (CLEARING.isEmpty()) {
+        Job job = activeJob;
+        if (job == null) {
             return;
         }
         boolean same = minecraft.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
-                && CLEARING.contains(hit.getBlockPos());
-        CLEARING.clear();
+                && job.pos().equals(hit.getBlockPos());
+        activeJob = null;
         bypassGuard = false;
-        if (!same && minecraft.gameMode != null) {
-            minecraft.gameMode.stopDestroyBlock();
+        if (!same) {
+            stop(minecraft, job);
         }
     }
 
-    public static void start(Minecraft minecraft, BlockPos pos, boolean byEasyPlace) {
-        BlockPos key = pos.immutable();
-        if (!CLEARING.isEmpty() || !CLEARING.add(key)) {
-            return;
+    static boolean start(Minecraft minecraft, BlockPos pos, BlockState original, BlockState target,
+            BooleanSupplier permitted, Runnable finished) {
+        if (activeJob != null || !permitted.getAsBoolean()) {
+            return false;
         }
-        manual = byEasyPlace;
+        Job job = new Job(minecraft.player, minecraft.level, pos.immutable(), original, target, permitted, finished);
+        if (!eligible(job.level(), job.pos(), original, target, LitematicaPlusConfig.current())
+                || job.level().getBlockState(job.pos()) != original) {
+            return false;
+        }
+        activeJob = job;
         try {
-            begin(minecraft, key);
+            return begin(minecraft, job);
         } catch (RuntimeException exception) {
-            abort(minecraft, key, exception);
+            abort(minecraft, job, exception);
+            return false;
         }
     }
 
-    private static void begin(Minecraft minecraft, BlockPos key) {
-        LocalPlayer player = minecraft.player;
-        ClientLevel level = minecraft.level;
-        BlockState world = level.getBlockState(key);
-        boolean terrain = TERRAIN.contains(world.getBlock());
-        Direction face = Direction.getApproximateNearest(player.getEyePosition().subtract(Vec3.atCenterOf(key)));
+    private static boolean begin(Minecraft minecraft, Job job) {
+        LocalPlayer player = job.player();
+        BlockPos pos = job.pos();
+        Direction face = Direction.getApproximateNearest(player.getEyePosition().subtract(Vec3.atCenterOf(pos)));
         if (!player.hasInfiniteMaterials()) {
-            ToolSwitcher.switchFor(minecraft, key, true);
+            ToolSwitcher.switchFor(minecraft, pos, true);
         }
         bypassGuard = true;
         try {
-            minecraft.gameMode.startDestroyBlock(key, face);
+            if (!minecraft.gameMode.startDestroyBlock(pos, face)) {
+                activeJob = null;
+                return false;
+            }
         } finally {
             bypassGuard = false;
         }
         int maxTicks = TERRAIN_MAX_TICKS;
-        if (!terrain) {
-            float progress = level.getBlockState(key).getDestroyProgress(player, level, key);
+        if (!TERRAIN.contains(job.original().getBlock())) {
+            float progress = job.original().getDestroyProgress(player, job.level(), pos);
             maxTicks = progress <= 0.0F ? GENERAL_MAX_TICKS
                     : Math.min(GENERAL_MAX_TICKS, (int) Math.ceil(1.0F / progress) + GENERAL_GRACE_TICKS);
         }
-        Notify.actionBar("litematicaplus.message.clearing", world.getBlock().getName());
+        Notify.actionBar("litematicaplus.message.clearing", job.original().getBlock().getName());
         int budget = maxTicks;
-        if (!TickQueue.after(1, () -> step(minecraft, key, face, budget))) {
+        if (TickQueue.after(1, () -> step(minecraft, job, face, budget))) {
+            return true;
+        }
+        cancel(minecraft, job);
+        return false;
+    }
+
+    private static void stop(Minecraft minecraft, Job job) {
+        if (minecraft.player == job.player() && minecraft.level == job.level() && minecraft.gameMode != null) {
             minecraft.gameMode.stopDestroyBlock();
-            CLEARING.remove(key);
         }
     }
 
-    private static void abort(Minecraft minecraft, BlockPos pos, RuntimeException exception) {
-        CLEARING.remove(pos);
-        bypassGuard = false;
-        LitematicaPlusClient.LOGGER.error("Could not clear the wrong block at {}", pos, exception);
-        if (minecraft.gameMode != null) {
-            try {
-                minecraft.gameMode.stopDestroyBlock();
-            } catch (RuntimeException stopFailure) {
-                LitematicaPlusClient.LOGGER.debug("Could not stop breaking after a failure", stopFailure);
-            }
+    private static void cancel(Minecraft minecraft, Job job) {
+        if (activeJob == job) {
+            activeJob = null;
+            stop(minecraft, job);
+        }
+    }
+
+    private static void abort(Minecraft minecraft, Job job, RuntimeException exception) {
+        LitematicaPlusClient.LOGGER.error("Could not clear the wrong block at {}", job.pos(), exception);
+        try {
+            cancel(minecraft, job);
+        } catch (RuntimeException stopFailure) {
+            LitematicaPlusClient.LOGGER.debug("Could not stop breaking after a failure", stopFailure);
         }
     }
 
@@ -174,39 +194,37 @@ public final class BreakAssist {
         return bypassGuard;
     }
 
-    private static void step(Minecraft minecraft, BlockPos pos, Direction face, int ticksLeft) {
-        if (!CLEARING.contains(pos)) {
+    private static void step(Minecraft minecraft, Job job, Direction face, int ticksLeft) {
+        if (activeJob != job) {
             return;
         }
         try {
-            advance(minecraft, pos, face, ticksLeft);
+            advance(minecraft, job, face, ticksLeft);
         } catch (RuntimeException exception) {
-            abort(minecraft, pos, exception);
+            abort(minecraft, job, exception);
         }
     }
 
-    private static void advance(Minecraft minecraft, BlockPos pos, Direction face, int ticksLeft) {
-        ClientLevel level = minecraft.level;
-        LocalPlayer player = minecraft.player;
-        if (level == null || player == null || minecraft.gameMode == null) {
-            CLEARING.remove(pos);
+    private static void advance(Minecraft minecraft, Job job, Direction face, int ticksLeft) {
+        if (!job.permitted().getAsBoolean()) {
+            cancel(minecraft, job);
             return;
         }
-        LitematicaPlusConfig config = LitematicaPlusConfig.current();
-        if (!TickQueue.worldReady(minecraft) || manual && !config.easyPlaceEnabled || !config.renderEnabled) {
-            minecraft.gameMode.stopDestroyBlock();
-            CLEARING.remove(pos);
-            return;
-        }
+        ClientLevel level = job.level();
+        LocalPlayer player = job.player();
+        BlockPos pos = job.pos();
         BlockState current = level.getBlockState(pos);
-        if (current.isAir() || current.canBeReplaced()) {
-            CLEARING.remove(pos);
-            EasyPlace.retry(minecraft, pos);
+        if (current.isAir()) {
+            activeJob = null;
+            job.finished().run();
             return;
         }
-        if (ticksLeft <= 0 || !player.isWithinBlockInteractionRange(pos, 1.0)) {
-            minecraft.gameMode.stopDestroyBlock();
-            CLEARING.remove(pos);
+        if (current != job.original() || !eligible(level, pos, current, job.target(), LitematicaPlusConfig.current())) {
+            cancel(minecraft, job);
+            return;
+        }
+        if (ticksLeft <= 0) {
+            cancel(minecraft, job);
             Notify.actionBar("litematicaplus.message.clear_timeout");
             return;
         }
@@ -217,9 +235,8 @@ public final class BreakAssist {
             bypassGuard = false;
         }
         player.swing(InteractionHand.MAIN_HAND, player.getMainHandItem().getInteractAnimation(), false);
-        if (!TickQueue.after(1, () -> step(minecraft, pos, face, ticksLeft - 1))) {
-            minecraft.gameMode.stopDestroyBlock();
-            CLEARING.remove(pos);
+        if (!TickQueue.after(1, () -> step(minecraft, job, face, ticksLeft - 1))) {
+            cancel(minecraft, job);
         }
     }
 

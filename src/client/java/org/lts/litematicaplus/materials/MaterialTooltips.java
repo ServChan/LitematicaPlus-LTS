@@ -24,10 +24,10 @@ public final class MaterialTooltips {
         ItemTooltipCallback.EVENT.register((stack, context, flag, lines) -> {
             Minecraft minecraft = Minecraft.getInstance();
             if (!LitematicaPlusConfig.current().materialTooltips || minecraft.player == null || stack.isEmpty()
-                    || !minecraft.isSameThread() || !ContainerHelper.schematicShown()) {
+                    || !minecraft.isSameThread()) {
                 return;
             }
-            MaterialCache.Snapshot snapshot = MaterialCache.get();
+            MaterialCache.Snapshot snapshot = MaterialCache.get(ContainerHelper.tooltipTarget());
             if (snapshot.placement() == null || snapshot.entries().isEmpty()) {
                 return;
             }

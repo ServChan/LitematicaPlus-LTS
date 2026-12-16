@@ -1,6 +1,6 @@
 # Litematica Plus LTS: user guide
 
-Mod version **1.0.5**, Minecraft **26.3**, Fabric. Guide updated **24 October 2026**. Button and option names come from the mod's English translation and the defaults from the code; if you have changed your settings, yours may differ.
+Mod version **1.0.16**, Minecraft **26.4**, Fabric. Installation and build sections updated **16 December 2026**. Button and option names come from the mod's English translation and the defaults from the code; if you have changed your settings, yours may differ.
 
 Русская версия: [USER_GUIDE_RU.md](USER_GUIDE_RU.md).
 
@@ -35,7 +35,7 @@ Mod version **1.0.5**, Minecraft **26.3**, Fabric. Guide updated **24 October 20
 
 ### Build from a schematic in 5 minutes
 
-1. Put `litematica-plus-lts-1.0.5.jar` into your `mods` folder together with Fabric API. Remove Litematica, MaLiLib and EasyPlaceFix: this mod replaces them.
+1. Put `litematica-plus-lts-1.0.16.jar` into your `mods` folder together with Fabric API. Remove Litematica, MaLiLib and EasyPlaceFix: this mod replaces them.
 2. Start the game, join a world and press **H** to open the mod menu.
 3. Open the **Schematics** tab and press **Folder**. Copy a `.litematic`, `.schem`, `.schematic`, `.nbt` or `.bp` file into the folder that opens, then press **Refresh**.
 4. Select the file and press **Place at my position**. The schematic appears as a hologram at your feet and the placement editor opens.
@@ -70,21 +70,23 @@ All other mod keys are unbound by default; bind the ones you need under **Settin
 
 | Component | Requirement |
 |---|---|
-| Minecraft | 26.3 (mod metadata: `~26.3`) |
+| Minecraft | 26.4 (mod metadata: `~26.4`) |
 | Java | 25 or newer |
-| Fabric Loader | 0.19.3 or newer (built with 0.19.5) |
-| Fabric API | 0.161.0+26.3 |
+| Fabric Loader | 0.20.1 or later (QA: 0.20.1) |
+| Fabric API | 0.169.3+26.4 |
 | Mod Menu | Optional: opens the mod's settings from the mod list |
 | Sodium, Iris, Voxy, VoxyMap, Jade, Stack Calculator, Inventory Profiles Next, Axiom | Optional integrations, see [Add-ons](#add-ons-and-compatibility) |
 
 The mod is client-only: nothing needs to be installed on the server.
 
 1. Open the folder of the game profile you play. Modrinth App and other launchers give every profile its own folder, which is not necessarily `.minecraft`.
-2. Install Fabric Loader for 26.3 and Fabric API.
+2. Install Fabric Loader for 26.4 and Fabric API.
 3. Remove Litematica, MaLiLib and EasyPlaceFix from `mods`: their features are already inside this mod. Keep MaLiLib only if another mod needs it. If Litematica is still there, the mod shows a warning over the title screen at startup with **Open mods folder** and **Continue anyway**, and says so in chat when you join a world: together the two mods catch the same clicks and draw schematics twice.
-4. Put **one** of the two files into `mods`:
-   - `litematica-plus-lts-1.0.5.jar` — the standard edition;
-   - `litematica-plus-lts-1.0.5-printer.jar` — the same mod plus a printer (see [Printer edition](#printer-edition)). Many servers forbid printers, so the standard edition contains no printer code.
+4. Remove all previous Litematica Plus LTS JARs from `mods/` and add **one** file from the list below. All editions share the same mod ID; Fabric may silently select a different JAR if several are present.
+   - `litematica-plus-lts-1.0.16.jar` — Base, standard edition.
+   - `litematica-plus-lts-1.0.16-delta.jar` — Delta, clan hub without printer.
+   - `litematica-plus-lts-1.0.16-printer.jar` — Printer, printer without clan hub.
+   - `litematica-plus-lts-1.0.16-delta-printer.jar` — Delta + Printer, both add-ons.
 5. Start the game and press **H** in a world.
 
 The `schematics/` folder is shared with Litematica: if you used it before, all your schematics are already there.
@@ -92,10 +94,10 @@ The `schematics/` folder is shared with Litematica: if you used it before, all y
 ### Building from source
 
 ```powershell
-.\gradlew.bat clean build
+.\gradlew.bat build
 ```
 
-Output: `build/libs/litematica-plus-lts-1.0.5.jar` and `build/libs/litematica-plus-lts-1.0.5-printer.jar`.
+The four editions listed above are built in `build/libs/`. `.\gradlew.bat verifyReleaseArchives` checks the archives without launching Minecraft.
 
 ## Key ideas
 
@@ -112,9 +114,11 @@ Output: `build/libs/litematica-plus-lts-1.0.5.jar` and `build/libs/litematica-pl
 
 Open it with **H** or from Mod Menu. It remembers the last tab and does not pause singleplayer.
 
+The sidebar groups sections by task. **More** opens zones, server schematics and add-ons.
+
 | Tab | Purpose |
 |---|---|
-| Quick Access | Summary of the selected placement: progress, errors, quick switches, current layer |
+| Quick Access | Selected placement progress and 3D preview, shortcuts to layers, materials and verifier, switches for schematic rendering and Easy Place |
 | Schematics | File library: search, sorting, 3D preview, placing, export, delete |
 | Placements | Schematics in the world: coordinates, rotation, mirror, lock, sub-regions, copy grid, paste |
 | Zones | Split a placement into parts for team building |
@@ -360,6 +364,8 @@ If the server rejects placements: use the **Safe** pace, turn off air clicks, st
 
 ### Finishing states
 
+**Strip logs** is a separate Easy Place setting. When you run out of stripped blocks, aim at an empty schematic cell and right-click. Keep the matching raw block and an axe with durability to spare in your inventory. Logs in your main inventory require a free, unlocked hotbar slot. Easy Place aligns the block to the schematic and waits for the server to confirm both placement and item consumption before stripping. Creative mode places the finished block directly. Logs, wood, stems, hyphae and bamboo blocks are supported. Changing slots or opening a menu between actions may leave a raw block in place. Existing blocks are never stripped.
+
 With **Finish block states** the mod makes extra clicks after placing: repeater delay, comparator mode, lever, open trapdoors, doors and gates, double slabs, candles, snow layers, a flower in a pot, a candle on a cake, an eye in an end portal frame, respawn anchor charge, note pitch (note blocks have a click queue with a progress line on the HUD). Sign text (the front side, plain text) comes from the schematic, and crafter slots are disabled as saved.
 
 - **Light and put out candles and campfires** — flint and steel or a fire charge lights them, a shovel puts out a campfire, an empty hand puts out a candle.
@@ -402,7 +408,7 @@ With **Open containers as usual**, a click on a chest, furnace, crafting table o
 
 ## Printer edition
 
-`litematica-plus-lts-1.0.5-printer.jar` is the same mod with the same id plus a printer. The printer places missing schematic blocks around you by itself, without clicking, using the easy place settings: pace, turn for the server, finishing states, breaking wrong blocks, substitutes, layers and bounds.
+`litematica-plus-lts-1.0.16-printer.jar` is the same mod with the same id plus a printer. The printer places missing schematic blocks around you by itself, without clicking, using the easy place settings: pace, turn for the server, finishing states, breaking wrong blocks, substitutes, layers and bounds.
 
 - Turn it on under **Settings → Printer → Printer** or with the "Toggle printer" key (unbound by default).
 - **Printer reach** — 1–6 blocks from your eyes, 4 by default; it never reaches past the game's own reach.
@@ -444,6 +450,14 @@ When a material is gathered but not on you (in a chest at home, with a teammate)
 
 Marks are kept with the placement and go to the export as a "Collected by hand" column.
 
+### Collection plan
+
+Open **Collection plan** on the **Materials** tab for a placement or from a schematic file's material list on the **Schematics** tab. The full material list sets the collection target. Progress is recorded manually and stored locally for each placement or schematic file.
+
+1. Add team members on the **Collectors** tab. **Auto-assign unclaimed items** assigns remaining resources based on quantity and difficulty. You can also assign an individual resource from its row in the resource list.
+2. On the **Resources** tab, select a row and submit the amount in items, stacks, or shulker boxes. Filter the list by collector to see their assignments and progress.
+3. On the **History** tab, you can undo the last delivery. The **XLSX** button saves assignments and progress in `litematica-plus/materials/` for sharing or opening through **Импорт Excel** in Resource Manager 4.8.
+
 ### Raw materials
 
 The **Raw materials** button (on the Materials tab and in the materials of any file on the Schematics tab) breaks materials down by recipe to what you gather: slabs into planks, planks into logs, stairs through the stonecutter when that is cheaper.
@@ -472,6 +486,7 @@ A **material panel** sits beside the container: what is still missing, how much 
 
 - Click a row to take the needed amount of that item; `Shift` + click takes all of it from here; right-click sends the amount to Stack Calculator.
 - **Take needed** (or the "Take materials from the open container" key) takes exactly the shortfall. A stack is split with a few clicks when needed, and a shulker box is taken whole only when loose items are not enough.
+- With multiple placements, click **‹›** by the schematic name to choose which schematic to collect for. The **Materials** tab shares that choice. Shift-click switches to the previous schematic.
 - **Put back extra** returns materials beyond what is needed. The item in your hand and slots locked in IPN are left alone.
 - The check box at the right of a line (or `Ctrl` + click) marks a material as already collected: it leaves the panel, Take needed and the highlight. "Marked: N" at the bottom of the panel shows marked lines again, and the mark can be removed there.
 - The "−/+" button at the end of the title collapses the panel to one line; slot highlights stay, and transfer results show above the hotbar.
@@ -550,7 +565,7 @@ Details:
 
 - The file is saved as `.litematic` in the root of the schematics folder. The author comes from the **Author** setting, or your player name when it is empty.
 - The limit is 268,435,456 cells in total (the `.litematic` format limit); air and overlapping boxes count. The mod checks memory first and, if it is short, suggests giving Minecraft more memory or splitting the area.
-- The tab warns about unloaded chunks: they would be saved empty. With Voxy and VoxyMap such chunks are taken from Voxy — blocks only, without chest contents, sign text or entities. After saving, the mod says how many chunks were missing or taken from Voxy.
+- The tab warns about unloaded chunks. With Voxy and VoxyMap installed, available sections come from the Voxy cache. The cache supplies blocks, while chest contents, sign text and entities come from the loaded world. Pasting skips missing sections. You can save an incomplete schematic under a new name.
 - In singleplayer the full block entity data and entities are saved. On a server, what the client knows; armor stands, item frames and other entities are included there too.
 - On a server sections are copied in 5 ms portions, so a large area saves without freezing the game.
 - With Axiom: **Take Axiom selection** adds a box from the Axiom selection, **Select in Axiom** hands the boxes to Axiom, **Save Axiom clipboard** saves what you copied in Axiom to `.litematic` with container contents and entities.
@@ -564,7 +579,7 @@ Two tool modes change the schematic of a placement without touching the file or 
 - **Erase block**: left click removes a cell from the schematic, right click brings back the last one, Shift + right click brings back all of them.
 - **Edit schematic**: first pick a block with Alt + middle click. Left click writes it into the cell you aim at, Shift + left click accepts the block standing in the world. Right click undoes the last edit, Shift + right click undoes all of them.
 
-Edits are kept in the session with the placement. Rotating the placement turns them, mirroring clears them. To get a file with your edits, save the placement as a new schematic.
+Edits are kept in the session with the placement. They move with the schematic blocks when you rotate or mirror it. To get a file with your edits, save the placement as a new schematic.
 
 ## Paste, fill, replace and delete
 
@@ -649,11 +664,13 @@ The **Add-ons** tab shows every integration as Working, Waiting, Off, Not instal
 | Syncmatica (server) | Shared schematics, see above |
 | Litematica | Conflict: keep only one of the two mods |
 
-Checked by the automated in-game test: without render mods, and with Sodium 0.9.3-alpha.1 + Iris 1.11.6 + Complementary Reimagined r5.9.3; the material panel with Inventory Profiles Next 2.3.8, Stack Calculator 1.2.0 and Jade 26.3.3. The mod has not been tested automatically on a real server with an anti-cheat.
+Earlier Minecraft 26.3 automated test coverage: without render mods, and with Sodium 0.9.3-alpha.1 + Iris 1.11.6 + Complementary Reimagined r5.9.3; the material panel with Inventory Profiles Next 2.3.8, Stack Calculator 1.2.0 and Jade 26.3.3. The mod has not been tested automatically on a real server with an anti-cheat.
 
 ## Settings reference
 
 **H → Settings.** Categories are on the left, with sections inside. Above the categories is **Search settings** (`Ctrl+F` jumps to it, `Esc` clears): it searches names, tooltips and keys. Changes are applied with **Save** and saved when you leave the tab; **Revert** undoes unsaved changes (key bindings are not undone).
+
+Select **All categories** to reveal more sections. Search covers every category by default.
 
 In the tables: name in the menu / key in `config/litematicaplus.json` / default.
 
@@ -750,6 +767,7 @@ In the tables: name in the menu / key in `config/litematicaplus.json` / default.
 | Only exact orientation / `easyPlaceStrictOrientation` | On | Skip a block with no exact option |
 | Hidden-face and air clicks / `easyPlaceAirPlacement` | On | For blocks without support |
 | **Finishing blocks** | | |
+| Strip logs / `easyPlaceStripLogs` | Off | Use an axe once placement has been confirmed |
 | Finish block states / `easyPlaceFinishStates` | On | Extra clicks after placing |
 | Light and put out candles and campfires / `easyPlaceIgnite` | On | |
 | Waterlog blocks with a bucket / `easyPlaceWaterlog` | Off | |
@@ -1053,13 +1071,13 @@ The main thread only copies world sections within a time budget; comparison and 
 
 ### Compatibility
 
-Compatibility was checked by the automated in-game test: without render mods, and with Sodium `0.9.3-alpha.1` + Iris `1.11.6` running the Complementary Reimagined r5.9.3 pack; the material panel together with Inventory Profiles Next 2.3.8, Stack Calculator 1.2.0 and Jade 26.3.3 (the Jade window itself is not checked by the test).
+Earlier Minecraft 26.3 compatibility test coverage: without render mods, and with Sodium `0.9.3-alpha.1` + Iris `1.11.6` running the Complementary Reimagined r5.9.3 pack; the material panel together with Inventory Profiles Next 2.3.8, Stack Calculator 1.2.0 and Jade 26.3.3 (the Jade window itself is not checked by the test).
 
 The test runs on the integrated singleplayer server: the mod has not been tried on a real multiplayer server with an anti-cheat, which is why the Safe pace and the switch for air clicks stay in the settings.
 
 ### Printer edition
 
-A separate printer edition is built next to it: `build/libs/litematica-plus-lts-1.0.7-printer.jar` (task `printerJar`). It is the same mod with the same id, so put only one of the two files into `mods/`.
+The printer is available in two editions: `litematica-plus-lts-1.0.16-printer.jar` (no hub) and `litematica-plus-lts-1.0.16-delta-printer.jar` (with the hub). Put only one Litematica Plus LTS JAR in `mods/`.
 
 The printer places missing schematic blocks within 1–6 blocks of the player by itself, without clicking, using the easy place settings: pace, server rotation, finishing states, breaking wrong blocks, substitutes, layers and bounds. Turn it on in Settings → Printer or with the "Toggle printer" key (unbound by default); its settings live in `config/litematicaplus-printer.json`.
 

@@ -11,6 +11,7 @@ import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.backend.opengl.GlTextureView;
+import java.lang.ref.WeakReference;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import org.joml.Matrix4f;
@@ -72,7 +73,7 @@ public final class LodDepth {
     private static final Matrix4f INVERSE = new Matrix4f();
     private static boolean failed;
     private static int retries;
-    private static Object contextLevel;
+    private static WeakReference<Object> contextLevel = new WeakReference<>(null);
     private static int contextWidth = -1;
     private static int contextHeight = -1;
 
@@ -87,14 +88,14 @@ public final class LodDepth {
         GpuTexture depth = target.getDepthTexture();
         int width = depth == null ? -1 : depth.getWidth(0);
         int height = depth == null ? -1 : depth.getHeight(0);
-        boolean levelChanged = level != contextLevel;
+        boolean levelChanged = !contextLevel.refersTo(level);
         if (!levelChanged && width == contextWidth && height == contextHeight) {
             return;
         }
-        contextLevel = level;
         contextWidth = width;
         contextHeight = height;
         if (levelChanged) {
+            contextLevel = new WeakReference<>(level);
             close();
         }
         if (failed && retries < MAX_RETRIES) {
@@ -136,6 +137,7 @@ public final class LodDepth {
             ensureProgram();
             ensureFramebuffer();
             blit(frame, frame.target(), width, height);
+            retries = 0;
             return mergedView;
         } catch (RuntimeException | LinkageError exception) {
             failed = true;

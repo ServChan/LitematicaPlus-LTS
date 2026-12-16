@@ -110,8 +110,8 @@ public final class ColorStrip extends AbstractWidget {
         int left = stripLeft();
         int textY = y + (height - 8) / 2;
         int labelRight = left - GAP;
-        graphics.fill(x, y, labelRight, y + height, Theme.SURFACE);
-        graphics.outline(x, y, labelRight - x, height, Theme.BORDER);
+        graphics.fill(x, y, labelRight, y + height, Theme.MENU_PANEL);
+        graphics.outline(x, y, labelRight - x, height, Theme.MENU_BORDER);
         int swatchY = y + (height - SWATCH) / 2;
         graphics.fill(x + 6, swatchY, x + 6 + SWATCH, swatchY + SWATCH, 0xFF000000 | this.getter.getAsInt());
         graphics.outline(x + 5, swatchY - 1, SWATCH + 2, SWATCH + 2, Theme.BORDER_STRONG);

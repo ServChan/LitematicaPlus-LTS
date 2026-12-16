@@ -2,6 +2,8 @@ package org.lts.litematicaplus;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
@@ -20,6 +22,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.loader.api.FabricLoader;
 import org.lts.litematicaplus.util.AtomicFilePersistence;
+import org.lts.litematicaplus.util.JsonSchema;
 import org.lts.litematicaplus.util.Workers;
 import org.lts.litematicaplus.verify.MismatchType;
 
@@ -28,6 +31,7 @@ public final class LitematicaPlusConfig {
     private static final int CURRENT_CONFIG_VERSION = 6;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static volatile LitematicaPlusConfig current = defaults();
+    private static volatile boolean configWritable = true;
     private static final AtomicReference<Pending> PENDING = new AtomicReference<>();
 
     private record Pending(LitematicaPlusConfig config, List<CompletableFuture<Boolean>> results) {
@@ -67,6 +71,7 @@ public final class LitematicaPlusConfig {
     }
 
     public int configVersion = CURRENT_CONFIG_VERSION;
+    public boolean entryHintSeen = false;
     public boolean renderEnabled = true;
     public boolean renderGhostBlocks = true;
     public boolean renderOverlay = true;
@@ -119,6 +124,7 @@ public final class LitematicaPlusConfig {
     public boolean easyPlaceRotationRevert = true;
     public boolean easyPlaceAllowInteraction = true;
     public boolean easyPlaceFinishStates = true;
+    public boolean easyPlaceStripLogs = false;
     public boolean easyPlaceIgnite = true;
     public boolean easyPlaceWaterlog = false;
     public boolean easyPlaceObserverDetect = false;
@@ -180,33 +186,50 @@ public final class LitematicaPlusConfig {
     public boolean zoneHideMessages = true;
     public Map<String, String> remoteWorldProfiles = new LinkedHashMap<>();
 
+    record LoadResult(LitematicaPlusConfig config, boolean writable) {
+    }
+
     public static void load() {
-        Path configPath = configPath();
+        LoadResult result = loadPersistent(configPath());
+        configWritable = result.writable();
+        current = result.config();
+    }
+
+    static LoadResult loadPersistent(Path configPath) {
         LitematicaPlusConfig primary = read(configPath);
         if (primary != null) {
             if (primary.configVersion > CURRENT_CONFIG_VERSION) {
-                LitematicaPlusClient.LOGGER.warn("Config {} was written by a newer version; unknown options will be dropped on save",
-                        configPath);
+                return readOnlyConfig(primary, configPath);
             }
             boolean migrated = primary.configVersion < CURRENT_CONFIG_VERSION;
-            current = sanitize(migrate(primary));
+            LitematicaPlusConfig cleaned = sanitize(migrate(primary));
             if (migrated) {
                 try {
-                    writeAtomically(configPath, current, true);
+                    writeAtomically(configPath, cleaned, true);
                 } catch (IOException exception) {
                     LitematicaPlusClient.LOGGER.error("Could not save migrated config {}", configPath, exception);
                 }
             }
-            return;
+            return new LoadResult(cleaned, true);
         }
-        LitematicaPlusConfig backup = read(backupPath(configPath));
-        current = sanitize(backup == null ? defaults() : migrate(backup));
+        Path backupPath = backupPath(configPath);
+        LitematicaPlusConfig backup = read(backupPath);
+        if (backup != null && backup.configVersion > CURRENT_CONFIG_VERSION) {
+            return readOnlyConfig(backup, backupPath);
+        }
+        LitematicaPlusConfig recovered = sanitize(backup == null ? defaults() : migrate(backup));
         try {
             AtomicFilePersistence.quarantine(configPath);
-            writeAtomically(configPath, current, false);
+            writeAtomically(configPath, recovered, false);
         } catch (IOException exception) {
             LitematicaPlusClient.LOGGER.error("Could not create config {}", configPath, exception);
         }
+        return new LoadResult(recovered, true);
+    }
+
+    private static LoadResult readOnlyConfig(LitematicaPlusConfig loaded, Path source) {
+        LitematicaPlusClient.LOGGER.warn("Config {} was written by a newer version; changes are in-memory only", source);
+        return new LoadResult(sanitize(loaded), false);
     }
 
     static LitematicaPlusConfig load(Path path) {
@@ -228,6 +251,9 @@ public final class LitematicaPlusConfig {
     public static CompletableFuture<Boolean> save(LitematicaPlusConfig config) {
         LitematicaPlusConfig clean = sanitize(copyOf(config));
         current = clean;
+        if (!configWritable) {
+            return CompletableFuture.completedFuture(false);
+        }
         CompletableFuture<Boolean> result = new CompletableFuture<>();
         PENDING.accumulateAndGet(new Pending(clean, List.of(result)), (previous, next) -> {
             if (previous == null) {
@@ -498,7 +524,18 @@ public final class LitematicaPlusConfig {
             return null;
         }
         try (Reader reader = Files.newBufferedReader(path)) {
-            return GSON.fromJson(reader, LitematicaPlusConfig.class);
+            JsonObject root = JsonParser.parseReader(reader).getAsJsonObject();
+            if (!JsonSchema.newer(root, "configVersion", CURRENT_CONFIG_VERSION)) {
+                return GSON.fromJson(root, LitematicaPlusConfig.class);
+            }
+            LitematicaPlusConfig future;
+            try {
+                future = GSON.fromJson(root, LitematicaPlusConfig.class);
+            } catch (RuntimeException incompatibleFields) {
+                future = defaults();
+            }
+            future.configVersion = Math.max(CURRENT_CONFIG_VERSION + 1, future.configVersion);
+            return future;
         } catch (IOException | RuntimeException exception) {
             LitematicaPlusClient.LOGGER.warn("Could not read config {}", path, exception);
             return null;
@@ -517,7 +554,7 @@ public final class LitematicaPlusConfig {
         return new LitematicaPlusConfig();
     }
 
-    private static LitematicaPlusConfig copyOf(LitematicaPlusConfig source) {
+    public static LitematicaPlusConfig copyOf(LitematicaPlusConfig source) {
         return GSON.fromJson(GSON.toJson(source), LitematicaPlusConfig.class);
     }
 

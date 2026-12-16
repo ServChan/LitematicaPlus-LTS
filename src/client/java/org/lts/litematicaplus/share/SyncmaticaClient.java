@@ -291,6 +291,7 @@ public final class SyncmaticaClient implements SyncSession.Listener {
     }
 
     private static byte[] encode(Schematic schematic) throws IOException {
+        SchematicIo.requireKnownBlocks(schematic);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         NbtIo.writeCompressed(LitematicCodec.write(schematic), out);
         return out.toByteArray();

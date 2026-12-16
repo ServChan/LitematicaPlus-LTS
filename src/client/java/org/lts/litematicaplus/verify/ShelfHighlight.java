@@ -10,6 +10,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ShelfBlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.lts.litematicaplus.LitematicaPlusConfig;
 
 public final class ShelfHighlight {
@@ -54,10 +55,10 @@ public final class ShelfHighlight {
         int chunks = range / 16 + 1;
         for (int cx = centerX - chunks; cx <= centerX + chunks; cx++) {
             for (int cz = centerZ - chunks; cz <= centerZ + chunks; cz++) {
-                if (!level.hasChunk(cx, cz)) {
+                LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
+                if (chunk == null) {
                     continue;
                 }
-                LevelChunk chunk = level.getChunk(cx, cz);
                 for (BlockEntity entity : chunk.getBlockEntities().values()) {
                     if (!(entity instanceof ShelfBlockEntity shelf)) {
                         continue;

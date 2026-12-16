@@ -12,10 +12,10 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -29,13 +29,16 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.lts.litematicaplus.Hotkeys;
 import org.lts.litematicaplus.LitematicaPlusConfig;
-import org.lts.litematicaplus.placement.PlacementManager;
 import org.lts.litematicaplus.compat.AxiomBridge;
+import org.lts.litematicaplus.mhud.MaterialHud;
+import org.lts.litematicaplus.placement.PlacementManager;
 import org.lts.litematicaplus.tool.Substitutes;
 
 final class SettingsView extends TabView {
-    private static final int HEADER_HEIGHT = 14;
+    private static final int HEADER_HEIGHT = 16;
     private static final int ROW_PITCH = Theme.CONTROL_HEIGHT + 4;
+    private static final int SCROLLBAR_WIDTH = 6;
+    private static final int SCROLLBAR_GUTTER = 10;
     private static final String[] HOTKEY_GROUPS = {"menus", "actions", "toggles", "other"};
 
     private enum Category {
@@ -61,10 +64,13 @@ final class SettingsView extends TabView {
         void build(int x, int y, int width);
     }
 
-    private record Line(Component header, Row row, String search) {
+    private record Line(Component header, Row row, String search, Component wrappedLabel) {
+        Line(Component header, Row row, String search) {
+            this(header, row, search, null);
+        }
     }
 
-    private record Placed(int page, Line item, int x, int y, int width) {
+    private record Placed(Line item, int x, int y, int width, int height) {
     }
 
     private record Tab(Component label, Runnable select, BooleanSupplier active) {
@@ -73,18 +79,23 @@ final class SettingsView extends TabView {
     private static Category category = Category.RENDERING;
     private static String extension;
     private static String query = "";
+    private static String folderDraft = "";
 
+    private final LitematicaPlusConfig initial = LitematicaPlusConfig.currentCopy();
     private LitematicaPlusConfig working = LitematicaPlusConfig.currentCopy();
-    private FlatButton saveButton;
     private FlatButton revertButton;
     private boolean dirty;
     private boolean toolItemValid = true;
     private String toolItemText = this.working.toolItem;
-    private int page;
-    private int pages = 1;
+    private int scroll;
+    private int maxScroll;
+    private int totalHeight;
+    private int viewportTop;
+    private int viewportBottom;
     private int optionsX;
     private int optionsWidth;
-    private final List<Placed> headers = new ArrayList<>();
+    private boolean draggingBar;
+    private final List<Placed> visibleHeaders = new ArrayList<>();
     private int toolItemX = -1;
     private int toolItemY;
     private int toolItemLabel;
@@ -96,9 +107,8 @@ final class SettingsView extends TabView {
     private int pendingModifierKey = -1;
     private boolean bindingsChanged;
     private Component status = Component.empty();
-    private static String folderDraft = "";
     private int statusColor = Theme.TEXT_DIM;
-    private EditBox searchBox;
+    private InkField searchBox;
     private int searchCursor = -1;
     private int matchCount;
 
@@ -109,7 +119,7 @@ final class SettingsView extends TabView {
     @Override
     Component summary() {
         return searching() ? tr("litematicaplus.settings.search_count", this.matchCount)
-                : tr("litematicaplus.settings.summary");
+                : tr("litematicaplus.settings.summary_instant");
     }
 
     private static boolean searching() {
@@ -120,15 +130,18 @@ final class SettingsView extends TabView {
     void init() {
         this.toolItemX = -1;
         this.authorX = -1;
-        this.headers.clear();
+        this.visibleHeaders.clear();
         List<Tab> tabs = tabs();
         int labelWidth = 0;
         for (Tab tab : tabs) {
             labelWidth = Math.max(labelWidth, this.font.width(tab.label()));
         }
-        int listWidth = Math.min(Math.max(64, labelWidth + 20), Math.max(64, this.width * 30 / 100));
+        int listWidth = Math.min(Math.max(68, labelWidth + 20), Math.max(68, this.width * 28 / 100));
+        int preferredSearch = this.font.width(tr("litematicaplus.settings.search")) + 30;
+        boolean stackedSearch = listWidth < preferredSearch;
         String previousQuery = query;
-        this.searchBox = field(this.left, this.top, listWidth, query, tr("litematicaplus.settings.search"), 48);
+        this.searchBox = field(this.left, this.top, stackedSearch ? this.width : listWidth, query,
+                tr("litematicaplus.settings.search"), 48).clearable();
         if (this.searchCursor >= 0) {
             this.searchBox.setCursorPosition(Math.min(this.searchCursor, query.length()));
             this.searchBox.setHighlightPos(this.searchBox.getCursorPosition());
@@ -138,7 +151,7 @@ final class SettingsView extends TabView {
                 return;
             }
             query = value;
-            this.page = 0;
+            this.scroll = 0;
             this.listening = null;
             this.searchCursor = this.searchBox.getCursorPosition();
             this.screen.rebuildNow(() -> this.searchBox);
@@ -146,15 +159,16 @@ final class SettingsView extends TabView {
         hint(this.searchBox, "litematicaplus.settings.search_tip");
         int listTop = this.top + Theme.CONTROL_HEIGHT + 6;
         int listHeight = this.height - (listTop - this.top);
-        int pitch = Math.max(13, Math.min(Theme.CONTROL_HEIGHT + 2, (listHeight + 2) / tabs.size()));
+        int pitch = Math.max(11, Math.min(Theme.CONTROL_HEIGHT + 1, listHeight / Math.max(1, tabs.size())));
+        int tabHeight = Math.max(10, pitch - 1);
         int tabY = listTop;
         for (Tab tab : tabs) {
-            FlatButton button = add(new FlatButton(this.left, tabY, listWidth, pitch - 2, tab.label(), FlatButton.Style.TAB,
+            FlatButton button = add(new FlatButton(this.left, tabY, listWidth, tabHeight, tab.label(), FlatButton.Style.TAB,
                     pressed -> {
                         tab.select().run();
                         query = "";
                         this.searchCursor = -1;
-                        this.page = 0;
+                        this.scroll = 0;
                         this.listening = null;
                         this.screen.refresh();
                     }).withState(() -> !searching() && tab.active().getAsBoolean()));
@@ -166,6 +180,9 @@ final class SettingsView extends TabView {
         this.optionsX = this.left + listWidth + 10;
         this.optionsWidth = this.left + this.width - this.optionsX;
         int bottomY = this.top + this.height - Theme.CONTROL_HEIGHT;
+        this.viewportTop = stackedSearch ? listTop : this.top;
+        this.viewportBottom = bottomY - 6;
+        int viewportHeight = Math.max(Theme.CONTROL_HEIGHT, this.viewportBottom - this.viewportTop);
         List<Line> lines = rows();
         this.matchCount = 0;
         for (Line line : lines) {
@@ -173,94 +190,87 @@ final class SettingsView extends TabView {
                 this.matchCount++;
             }
         }
-        List<Placed> placed = layout(lines, this.optionsX, this.optionsWidth, this.top, bottomY - 14);
-        this.pages = 1;
+        List<Placed> placed = layout(lines, this.optionsX, this.optionsWidth - SCROLLBAR_GUTTER);
+        this.totalHeight = 0;
         for (Placed entry : placed) {
-            this.pages = Math.max(this.pages, entry.page() + 1);
+            this.totalHeight = Math.max(this.totalHeight, entry.y() + entry.height());
         }
-        this.page = Math.max(0, Math.min(this.page, this.pages - 1));
+        boolean hasScroll = this.totalHeight > viewportHeight;
+        if (!hasScroll) {
+            placed = layout(lines, this.optionsX, this.optionsWidth);
+            this.totalHeight = 0;
+            for (Placed entry : placed) {
+                this.totalHeight = Math.max(this.totalHeight, entry.y() + entry.height());
+            }
+        }
+        this.maxScroll = Math.max(0, this.totalHeight - viewportHeight);
+        this.scroll = Math.max(0, Math.min(this.scroll, this.maxScroll));
         for (Placed entry : placed) {
-            if (entry.page() != this.page) {
+            int screenY = this.viewportTop + entry.y() - this.scroll;
+            if (screenY < this.viewportTop || screenY + entry.height() > this.viewportBottom) {
                 continue;
             }
             if (entry.item().header() != null) {
-                this.headers.add(entry);
+                this.visibleHeaders.add(new Placed(entry.item(), entry.x(), screenY, entry.width(), entry.height()));
             } else {
-                entry.item().row().build(entry.x(), entry.y(), entry.width());
+                entry.item().row().build(entry.x(), screenY, entry.width());
             }
         }
-        if (this.pages > 1) {
-            FlatButton previous = add(FlatButton.secondary(this.optionsX, bottomY, 24, Component.literal("<"), button -> {
-                this.page--;
-                this.screen.refresh();
-            }));
-            previous.active = this.page > 0;
-            FlatButton next = add(FlatButton.secondary(this.optionsX + 70, bottomY, 24, Component.literal(">"), button -> {
-                this.page++;
-                this.screen.refresh();
-            }));
-            next.active = this.page < this.pages - 1;
-        }
-        int right = this.left + this.width;
-        int pager = this.pages > 1 ? 94 + Theme.GAP : 0;
-        int room = this.optionsWidth - pager - Theme.GAP;
-        int saveWidth = Math.max(48, Math.min(90, room * 9 / 17));
-        int revertWidth = Math.max(44, Math.min(80, room - saveWidth));
-        this.saveButton = add(FlatButton.primary(right - saveWidth, bottomY, saveWidth, tr("litematicaplus.button.save"),
-                button -> save()));
-        this.revertButton = add(FlatButton.secondary(right - saveWidth - Theme.GAP - revertWidth, bottomY, revertWidth,
-                tr("litematicaplus.button.revert"), button -> {
-                    this.working = LitematicaPlusConfig.currentCopy();
-                    this.dirty = false;
-                    this.toolItemValid = true;
-                    this.toolItemText = this.working.toolItem;
-                    this.status = Component.empty();
-                    this.screen.refresh();
-                }));
-        updateSave();
+        Component revert = tr("litematicaplus.button.revert");
+        int revertWidth = Math.min(this.optionsWidth / 2, Math.max(64, this.font.width(revert) + 16));
+        this.revertButton = add(FlatButton.secondary(this.left + this.width - revertWidth, bottomY, revertWidth,
+                revert, button -> revertSession()));
+        updateRevert();
     }
 
-    private static List<Placed> layout(List<Line> items, int x, int width, int top, int limit) {
+    private void revertSession() {
+        this.working = LitematicaPlusConfig.copyOf(this.initial);
+        LitematicaPlusConfig.save(this.working);
+        this.dirty = false;
+        this.toolItemValid = true;
+        this.toolItemText = this.working.toolItem;
+        this.status = tr("litematicaplus.settings.reverted");
+        this.statusColor = Theme.TEXT_DIM;
+        this.screen.refresh();
+    }
+
+    private List<Placed> layout(List<Line> items, int x, int width) {
         int columns = width >= 380 ? 2 : 1;
         int columnWidth = (width - Theme.GAP * (columns - 1)) / columns;
         List<Placed> placed = new ArrayList<>();
-        int page = 0;
-        int y = top;
+        int y = 0;
         int column = 0;
-        Line section = null;
+        int rowHeight = 0;
         for (Line item : items) {
             if (item.header() != null) {
                 if (column > 0) {
                     column = 0;
-                    y += ROW_PITCH;
+                    y += rowHeight + 4;
+                    rowHeight = 0;
                 }
-                if (y > top && y + HEADER_HEIGHT + Theme.CONTROL_HEIGHT > limit) {
-                    page++;
-                    y = top;
+                if (y > 0) {
+                    y += 4;
                 }
-                section = item;
-                placed.add(new Placed(page, item, x, y, width));
+                placed.add(new Placed(item, x, y, width, HEADER_HEIGHT));
                 y += HEADER_HEIGHT;
                 continue;
             }
-            if (column == 0 && y > top && y + Theme.CONTROL_HEIGHT > limit) {
-                page++;
-                y = top;
-                if (section != null) {
-                    placed.add(new Placed(page, section, x, y, width));
-                    y += HEADER_HEIGHT;
-                }
-            }
-            placed.add(new Placed(page, item, x + column * (columnWidth + Theme.GAP), y, columnWidth));
+            int colX = x + column * (columnWidth + Theme.GAP);
+            int colW = column == columns - 1 ? x + width - colX : columnWidth;
+            int height = item.wrappedLabel() != null
+                    ? FlatButton.wrappedToggleHeight(this.font, item.wrappedLabel(), colW) : Theme.CONTROL_HEIGHT;
+            placed.add(new Placed(item, colX, y, colW, height));
+            rowHeight = Math.max(rowHeight, height);
             if (++column == columns) {
                 column = 0;
-                y += ROW_PITCH;
+                y += rowHeight + 4;
+                rowHeight = 0;
             }
         }
         return placed;
     }
 
-    private static List<Tab> tabs() {
+    private List<Tab> tabs() {
         List<Tab> tabs = new ArrayList<>();
         for (Category entry : Category.values()) {
             tabs.add(new Tab(tr("litematicaplus.settings.category." + entry.key), () -> {
@@ -279,10 +289,7 @@ final class SettingsView extends TabView {
         return tabs;
     }
 
-    private void updateSave() {
-        if (this.saveButton != null) {
-            this.saveButton.active = this.dirty && this.toolItemValid;
-        }
+    private void updateRevert() {
         if (this.revertButton != null) {
             this.revertButton.active = this.dirty;
         }
@@ -290,45 +297,23 @@ final class SettingsView extends TabView {
 
     private void changed() {
         this.dirty = true;
-        this.status = tr("litematicaplus.settings.unsaved");
-        this.statusColor = Theme.WARNING;
-        updateSave();
+        if (this.toolItemValid) {
+            LitematicaPlusConfig.save(this.working);
+            this.status = tr("litematicaplus.settings.saved");
+            this.statusColor = Theme.SUCCESS;
+        }
+        updateRevert();
     }
 
     @Override
     void closed() {
-        if (this.dirty) {
+        if (this.dirty && this.toolItemValid) {
             LitematicaPlusConfig.save(this.working);
-            this.dirty = false;
         }
         if (this.bindingsChanged) {
             this.bindingsChanged = false;
             this.minecraft.options.save();
         }
-    }
-
-    private void save() {
-        if (!this.toolItemValid) {
-            return;
-        }
-        LitematicaPlusConfig.save(this.working).thenAccept(written -> this.minecraft.execute(() -> saved(written)));
-        this.working = LitematicaPlusConfig.currentCopy();
-        this.toolItemText = this.working.toolItem;
-        this.dirty = false;
-        this.status = Component.empty();
-        this.screen.refresh();
-    }
-
-    private void saved(boolean written) {
-        if (!written) {
-            this.dirty = true;
-            this.status = tr("litematicaplus.settings.save_failed");
-            this.statusColor = Theme.DANGER;
-        } else if (!this.dirty) {
-            this.status = tr("litematicaplus.settings.saved");
-            this.statusColor = Theme.SUCCESS;
-        }
-        updateSave();
     }
 
     private static Line header(String key) {
@@ -338,6 +323,10 @@ final class SettingsView extends TabView {
 
     private static Line row(String key, Row row) {
         return new Line(null, row, searchText(key));
+    }
+
+    private static Line wrappedToggleRow(String key, Row row) {
+        return new Line(null, row, searchText(key), tr("litematicaplus.option." + key));
     }
 
     private static Line row(Component label, Row row) {
@@ -352,12 +341,12 @@ final class SettingsView extends TabView {
         if (language.has(tip)) {
             text.append(' ').append(language.getOrDefault(tip));
         }
-        return text.append(' ').append(key.replace('_', ' ')).toString();
+        return text.append(' ').append(key).append(' ').append(key.replace('_', ' ')).toString();
     }
 
     static boolean matches(String haystack, String needle) {
-        String lower = haystack.toLowerCase(Locale.ROOT);
-        for (String word : needle.toLowerCase(Locale.ROOT).trim().split("\\s+")) {
+        String lower = searchFold(haystack);
+        for (String word : searchFold(needle).trim().split("\\s+")) {
             if (!word.isEmpty() && !lower.contains(word)) {
                 return false;
             }
@@ -365,13 +354,32 @@ final class SettingsView extends TabView {
         return true;
     }
 
+    private static String searchFold(String text) {
+        return java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC)
+                .toLowerCase(Locale.ROOT).replace('\u0451', '\u0435');
+    }
+
     private Line toggle(String key, Function<LitematicaPlusConfig, Boolean> getter,
             BiConsumer<LitematicaPlusConfig, Boolean> setter) {
-        return row(key, (x, y, width) -> describe(add(FlatButton.toggle(x, y, width, tr("litematicaplus.option." + key),
-                () -> getter.apply(this.working), button -> {
-                    setter.accept(this.working, !getter.apply(this.working));
-                    changed();
-                })), key));
+        return wrappedToggleRow(key, (x, y, width) -> {
+            boolean hold = key.equals("easy_place_hold");
+            FlatButton control = add(FlatButton.wrappedToggle(x, y, width, tr("litematicaplus.option." + key),
+                    () -> getter.apply(this.working), button -> {
+                        if (hold && !this.working.easyPlaceEnabled) {
+                            return;
+                        }
+                        setter.accept(this.working, !getter.apply(this.working));
+                        changed();
+                        if (key.equals("easy_place")) {
+                            this.screen.refresh();
+                        }
+                    }));
+            describe(control, key);
+            if (hold && !this.working.easyPlaceEnabled) {
+                control.active = false;
+                control.withUnavailableBadge(Component.literal("\u2014")).withHint(tr("litematicaplus.option.easy_place_hold.paused"));
+            }
+        });
     }
 
     private List<Line> rows() {
@@ -389,18 +397,15 @@ final class SettingsView extends TabView {
         for (SettingsExtensions.Page entry : SettingsExtensions.pages()) {
             if (entry.key().equals(key)) {
                 for (SettingsExtensions.Option option : entry.options().get()) {
-                    rows.add(row(optionKey(option), extensionRow(option)));
+                    if (option instanceof SettingsExtensions.Header section) {
+                        rows.add(header(section.key()));
+                    } else {
+                        rows.add(row(option.key(), extensionRow(option)));
+                    }
                 }
             }
         }
         return rows;
-    }
-
-    private static String optionKey(SettingsExtensions.Option option) {
-        return switch (option) {
-            case SettingsExtensions.Toggle toggle -> toggle.key();
-            case SettingsExtensions.Number number -> number.key();
-        };
     }
 
     private List<Line> searchRows() {
@@ -549,6 +554,7 @@ final class SettingsView extends TabView {
                 rows.add(toggle("easy_place_air", c -> c.easyPlaceAirPlacement, (c, v) -> c.easyPlaceAirPlacement = v));
                 rows.add(header("states"));
                 rows.add(toggle("easy_place_finish", c -> c.easyPlaceFinishStates, (c, v) -> c.easyPlaceFinishStates = v));
+                rows.add(toggle("easy_place_strip_logs", c -> c.easyPlaceStripLogs, (c, v) -> c.easyPlaceStripLogs = v));
                 rows.add(toggle("easy_place_ignite", c -> c.easyPlaceIgnite, (c, v) -> c.easyPlaceIgnite = v));
                 rows.add(toggle("easy_place_waterlog", c -> c.easyPlaceWaterlog, (c, v) -> c.easyPlaceWaterlog = v));
                 rows.add(toggle("easy_place_observer", c -> c.easyPlaceObserverDetect,
@@ -651,6 +657,9 @@ final class SettingsView extends TabView {
             case SettingsExtensions.Number number -> (x, y, width) -> describe(add(new Stepper(x, y, width,
                     tr("litematicaplus.option." + number.key()), number.getter(), number.setter(), number.min(),
                     number.max(), number.step())), number.key());
+            case SettingsExtensions.Action action -> (x, y, width) -> describe(add(FlatButton.secondary(x, y, width,
+                    tr("litematicaplus.option." + action.key()), button -> action.action().run())), action.key());
+            case SettingsExtensions.Header ignored -> (x, y, width) -> { };
         };
     }
 
@@ -763,12 +772,16 @@ final class SettingsView extends TabView {
                 : mapping.isUnbound() ? tr("litematicaplus.hotkeys.unbound")
                 : Hotkeys.label(modifiers, mapping.getTranslatedKeyMessage());
         List<Component> conflicts = new ArrayList<>();
-        if (!mapping.isUnbound()) {
+        boolean disabledModule = entry.name().startsWith("mh_") && !MaterialHud.enabled();
+        if (!mapping.isUnbound() && !disabledModule) {
             for (KeyMapping other : this.minecraft.options.keyMappings) {
                 if (other == mapping || !mapping.same(other)) {
                     continue;
                 }
                 Hotkeys.Entry ours = Hotkeys.entry(other);
+                if (ours != null && ours.name().startsWith("mh_") && !MaterialHud.enabled()) {
+                    continue;
+                }
                 if (ours != null ? Hotkeys.modifiers(ours.name()) == modifiers : modifiers == 0) {
                     conflicts.add(Component.translatable(other.getName()));
                 }
@@ -808,24 +821,78 @@ final class SettingsView extends TabView {
         this.screen.refresh();
     }
 
+    private void scrollBy(int delta) {
+        if (this.maxScroll <= 0) {
+            return;
+        }
+        int next = Math.max(0, Math.min(this.maxScroll, this.scroll + delta));
+        if (next != this.scroll) {
+            this.scroll = next;
+            this.screen.refresh();
+        }
+    }
+
+    private void scrollToMouse(double mouseY) {
+        if (this.maxScroll <= 0) {
+            return;
+        }
+        int viewHeight = Math.max(1, this.viewportBottom - this.viewportTop);
+        int thumb = ListPanel.thumbHeight(viewHeight, this.maxScroll);
+        double ratio = (mouseY - this.viewportTop - thumb / 2.0) / Math.max(1.0, viewHeight - thumb);
+        int next = (int) Math.round(Math.max(0.0, Math.min(1.0, ratio)) * this.maxScroll);
+        if (next != this.scroll) {
+            this.scroll = next;
+            this.screen.refresh();
+        }
+    }
+
+    private boolean overScrollbar(double mouseX, double mouseY) {
+        return this.maxScroll > 0 && mouseX >= this.left + this.width - SCROLLBAR_GUTTER
+                && mouseX <= this.left + this.width && mouseY >= this.viewportTop && mouseY <= this.viewportBottom;
+    }
+
+    @Override
+    boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (this.maxScroll <= 0 || scrollY == 0.0 || mouseX < this.optionsX || mouseY < this.viewportTop
+                || mouseY > this.viewportBottom) {
+            return false;
+        }
+        if (this.screen.getChildAt(mouseX, mouseY).filter(widget -> widget instanceof Stepper).isPresent()) {
+            return false;
+        }
+        scrollBy(-(int) Math.round(scrollY * ROW_PITCH * 2));
+        return true;
+    }
+
     @Override
     boolean keyPressed(KeyEvent event) {
-        if (this.listening == null) {
-            return searchKey(event);
-        }
-        if (event.key() == InputConstants.KEY_ESCAPE) {
-            bind(InputConstants.UNKNOWN, 0);
+        if (this.listening != null) {
+            if (event.key() == InputConstants.KEY_ESCAPE) {
+                bind(InputConstants.UNKNOWN, 0);
+                return true;
+            }
+            int bit = Hotkeys.modifierBit(event.key());
+            if (bit != 0) {
+                this.listeningModifiers |= bit;
+                this.pendingModifierKey = event.key();
+                this.screen.refresh();
+                return true;
+            }
+            bind(InputConstants.getKey(event), Hotkeys.modifiersOf(event));
             return true;
         }
-        int bit = Hotkeys.modifierBit(event.key());
-        if (bit != 0) {
-            this.listeningModifiers |= bit;
-            this.pendingModifierKey = event.key();
-            this.screen.refresh();
-            return true;
+        if (!HubScreen.typing(this.screen.getFocused())) {
+            int pageStep = Math.max(ROW_PITCH, (this.viewportBottom - this.viewportTop) - ROW_PITCH);
+            if (event.key() == InputConstants.KEY_PAGEDOWN) {
+                scrollBy(pageStep);
+                return true;
+            }
+            if (event.key() == InputConstants.KEY_PAGEUP) {
+                scrollBy(-pageStep);
+                return true;
+            }
         }
-        bind(InputConstants.getKey(event), Hotkeys.modifiersOf(event));
-        return true;
+        return searchKey(event);
     }
 
     private boolean searchKey(KeyEvent event) {
@@ -862,18 +929,41 @@ final class SettingsView extends TabView {
 
     @Override
     boolean mouseClicked(MouseButtonEvent event) {
-        if (this.listening == null) {
-            return false;
-        }
-        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-            this.listening = null;
-            this.listeningModifiers = 0;
-            this.pendingModifierKey = -1;
-            this.screen.refresh();
+        if (this.listening != null) {
+            if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+                this.listening = null;
+                this.listeningModifiers = 0;
+                this.pendingModifierKey = -1;
+                this.screen.refresh();
+                return true;
+            }
+            bind(InputConstants.Type.MOUSE.getOrCreate(event.button()), Hotkeys.heldModifiers());
             return true;
         }
-        bind(InputConstants.Type.MOUSE.getOrCreate(event.button()), Hotkeys.heldModifiers());
-        return true;
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && overScrollbar(event.x(), event.y())) {
+            this.draggingBar = true;
+            scrollToMouse(event.y());
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (this.draggingBar) {
+            scrollToMouse(event.y());
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    boolean mouseReleased(MouseButtonEvent event) {
+        if (this.draggingBar) {
+            this.draggingBar = false;
+            return true;
+        }
+        return false;
     }
 
     private void toolItemRow(int x, int y, int width) {
@@ -900,7 +990,7 @@ final class SettingsView extends TabView {
                 this.dirty = true;
                 this.status = tr("litematicaplus.error.tool_item");
                 this.statusColor = Theme.DANGER;
-                updateSave();
+                updateRevert();
             }
         });
     }
@@ -938,14 +1028,17 @@ final class SettingsView extends TabView {
             Path resolved = FabricLoader.getInstance().getGameDir().resolve(path).toAbsolutePath().normalize();
             if (!Files.isDirectory(resolved)) {
                 this.status = tr("litematicaplus.settings.folder_missing");
+                this.statusColor = Theme.WARNING;
                 return;
             }
             if (!PlacementManager.validSchematicRoot(resolved)) {
                 this.status = tr("litematicaplus.settings.folder_overlaps");
+                this.statusColor = Theme.WARNING;
                 return;
             }
         } catch (InvalidPathException exception) {
             this.status = tr("litematicaplus.settings.folder_missing");
+            this.statusColor = Theme.WARNING;
             return;
         }
         if (!this.working.extraSchematicFolders.contains(path)) {
@@ -972,12 +1065,9 @@ final class SettingsView extends TabView {
         describe(add(FlatButton.secondary(x, y, width, tr("litematicaplus.option.hud_position"), button ->
                 this.minecraft.gui.setScreen(new HudLayoutScreen(this.screen, this.working.hudX, this.working.hudY,
                         (hudX, hudY) -> {
-                            LitematicaPlusConfig applied = LitematicaPlusConfig.currentCopy();
-                            applied.hudX = hudX;
-                            applied.hudY = hudY;
-                            LitematicaPlusConfig.save(applied);
                             this.working.hudX = hudX;
                             this.working.hudY = hudY;
+                            changed();
                         })))), "hud_position");
     }
 
@@ -1001,23 +1091,29 @@ final class SettingsView extends TabView {
     @Override
     void extract(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         graphics.fill(this.optionsX - 6, this.top, this.optionsX - 5, this.top + this.height, Theme.DIVIDER);
-        for (Placed header : this.headers) {
+        for (Placed header : this.visibleHeaders) {
             Component text = header.item().header();
-            int textY = header.y() + 3;
+            int textY = header.y() + 4;
             Ui.section(graphics, this.font, text, header.x(), textY, header.width());
-            int lineX = header.x() + 12 + this.font.width(text);
+            int lineX = header.x() + 10 + this.font.width(text);
             if (lineX < header.x() + header.width()) {
                 Blueprint.dashed(graphics, lineX, textY + 4, header.x() + header.width() - lineX, Theme.DIVIDER);
             }
         }
-        int bottomY = this.top + this.height - Theme.CONTROL_HEIGHT;
         if (searching() && this.matchCount == 0) {
-            Ui.emptyState(graphics, this.font, this.optionsX, this.top, this.optionsWidth, bottomY - 16 - this.top,
-                    tr("litematicaplus.settings.search_empty", query.strip()), tr("litematicaplus.settings.search_empty_hint"));
+            Ui.emptyState(graphics, this.font, this.optionsX, this.viewportTop, this.optionsWidth,
+                    this.viewportBottom - this.viewportTop, tr("litematicaplus.settings.search_empty"),
+                    tr("litematicaplus.settings.search_empty_hint"));
         }
-        if (this.pages > 1) {
-            graphics.centeredText(this.font, (this.page + 1) + " / " + this.pages, this.optionsX + 47, bottomY + 6,
-                    Theme.TEXT_DIM);
+        if (this.maxScroll > 0) {
+            int viewHeight = Math.max(1, this.viewportBottom - this.viewportTop);
+            int trackX = this.left + this.width - SCROLLBAR_WIDTH;
+            graphics.fill(trackX, this.viewportTop, trackX + SCROLLBAR_WIDTH, this.viewportBottom, Theme.TRACK);
+            int thumb = ListPanel.thumbHeight(viewHeight, this.maxScroll);
+            int thumbY = this.viewportTop + Math.round((float) this.scroll / this.maxScroll * (viewHeight - thumb));
+            boolean hot = this.draggingBar || overScrollbar(mouseX, mouseY);
+            graphics.fill(trackX + 1, thumbY, trackX + SCROLLBAR_WIDTH - 1, thumbY + thumb,
+                    hot ? Theme.MENU_ACCENT : Theme.BORDER_STRONG);
         }
         if (this.toolItemX >= 0) {
             Ui.clipped(graphics, this.font, tr("litematicaplus.option.tool_item").getString(), this.toolItemX,
@@ -1027,7 +1123,9 @@ final class SettingsView extends TabView {
             Ui.clipped(graphics, this.font, tr("litematicaplus.option.default_author").getString(), this.authorX,
                     this.authorY + 6, this.authorLabel - 4, Theme.ACCENT);
         }
-        Ui.wrapped(graphics, this.font, this.status, this.optionsX, bottomY - 12, this.optionsWidth, 1, this.statusColor,
+        int statusY = this.top + this.height - Theme.CONTROL_HEIGHT + 6;
+        int statusWidth = this.revertButton == null ? this.optionsWidth : this.revertButton.getX() - this.optionsX - 8;
+        Ui.wrapped(graphics, this.font, this.status, this.optionsX, statusY, statusWidth, 1, this.statusColor,
                 mouseX, mouseY);
     }
 }

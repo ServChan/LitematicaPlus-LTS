@@ -16,6 +16,7 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import org.lts.litematicaplus.Hotkeys;
+import org.lts.litematicaplus.NewPlayerHint;
 import org.lts.litematicaplus.Session;
 import org.lts.litematicaplus.SessionStore;
 import org.lts.litematicaplus.compat.Addons;
@@ -243,6 +244,10 @@ public final class HubScreen extends Screen {
         if (this.view != null && this.view.mouseDragged(event, dx, dy)) {
             return true;
         }
+        // ContainerEventHandler forwards only left drags in 26.3. Never start a pan by hovering.
+        if (getFocused() instanceof PreviewWidget preview && preview.capturesPan(event)) {
+            return preview.mouseDragged(event, dx, dy);
+        }
         return super.mouseDragged(event, dx, dy);
     }
 
@@ -250,6 +255,9 @@ public final class HubScreen extends Screen {
     public boolean mouseReleased(MouseButtonEvent event) {
         if (this.view != null && this.view.mouseReleased(event)) {
             return true;
+        }
+        if (getFocused() instanceof PreviewWidget preview && preview.capturesPan(event)) {
+            return preview.mouseReleased(event);
         }
         return super.mouseReleased(event);
     }
@@ -336,29 +344,41 @@ public final class HubScreen extends Screen {
         int closeX = this.width - this.closeWidth - 8;
         addRenderableWidget(FlatButton.secondary(closeX, 5, this.closeWidth, close, pressed -> onClose()));
         int titleRight = 10 + this.font.width(this.title) + 10;
-        addPlacementSwitcher(titleRight, closeX);
+        Component guide = Component.translatable("litematicaplus.guide.title");
+        int guideWidth = this.font.width(guide) + 14;
+        int guideX = closeX - guideWidth - 4;
+        addRenderableWidget(FlatButton.secondary(guideX, 5, guideWidth, guide,
+                pressed -> this.minecraft.gui.setScreen(new NewPlayerGuideScreen(this))));
+        addPlacementSwitcher(titleRight, guideX);
+        NewPlayerHint.markSeen();
         this.navLabels.clear();
         int y = Theme.HEADER_HEIGHT + 6;
         List<Tab> extra = tabs.stream().filter(EXTRA::contains).toList();
         int tabCount = BUILD.size() + SCHEMES.size() + 1 + (this.more ? extra.size() : 0);
         int room = this.height - y - 16;
         boolean roomy = room >= tabCount * 15 + 4 * 14 + 3 * 5;
-        this.sectionHeight = roomy ? 14 : 11;
         int sectionGap = roomy ? 5 : 2;
-        this.navPitch = Math.max(11, Math.min(20, (room - 4 * this.sectionHeight - 3 * sectionGap) / tabCount));
+        this.sectionHeight = roomy ? 14 : room >= tabCount * 11 + 58 ? 11 : 0;
+        int moreHeight = Math.max(13, this.sectionHeight + 3);
+        int headers = this.sectionHeight == 0 ? 0 : (this.sectionHeight + 1) * 3;
+        int reserved = headers + 3 * sectionGap + moreHeight + (this.more ? 2 : 0);
+        this.navPitch = Math.max(11, Math.min(20, (room - reserved) / tabCount));
         y = addNavGroup(y, "build", BUILD);
         y += sectionGap;
         y = addNavGroup(y, "schemes", SCHEMES);
         y += sectionGap;
         y = addNavGroup(y, "mod", List.of(Tab.SETTINGS));
         y += sectionGap;
-        int moreHeight = Math.max(13, Math.min(18, this.sectionHeight + 3));
         this.moreButton = addRenderableWidget(new FlatButton(NAV_MARGIN, y, this.sidebarWidth - 2 * NAV_MARGIN,
                 moreHeight, moreLabel, FlatButton.Style.NAV_GROUP,
                 pressed -> {
                     this.more = !this.more;
                     rebuildNow(() -> this.moreButton);
                 }).withWarning(() -> !this.more && Addons.needsAttention()));
+        if (widestHeader > this.sidebarWidth - 2 * NAV_MARGIN - 10) {
+            this.moreButton.withDisplayLabel(Component.translatable("litematicaplus.compact.menu.more",
+                    this.more ? "\u25be" : "\u25b8"));
+        }
         if (this.more) {
             addNavTabs(y + moreHeight + 2, extra);
         }
@@ -374,6 +394,9 @@ public final class HubScreen extends Screen {
     }
 
     private int addNavGroup(int y, String key, List<Tab> tabs) {
+        if (this.sectionHeight == 0) {
+            return addNavTabs(y, tabs);
+        }
         this.navLabels.add(new NavLabel(Component.translatable("litematicaplus.menu.group." + key).getString(), y));
         return addNavTabs(y + this.sectionHeight + 1, tabs);
     }
@@ -384,6 +407,9 @@ public final class HubScreen extends Screen {
             FlatButton button = new FlatButton(NAV_INDENT, y, this.sidebarWidth - NAV_INDENT - NAV_MARGIN,
                     buttonHeight, entry.title(), FlatButton.Style.TAB,
                     pressed -> switchTab(entry)).withState(() -> this.tab == entry);
+            if (entry == Tab.OVERVIEW && this.font.width(entry.title()) > button.getWidth() - 13) {
+                button.withDisplayLabel(Component.translatable("litematicaplus.compact.tab.overview"));
+            }
             if (entry == Tab.ADDONS) {
                 button.withWarning(Addons::needsAttention);
             }
@@ -433,9 +459,6 @@ public final class HubScreen extends Screen {
 
     @Override
     public void extractBackground(GuiGraphicsExtractor graphics) {
-        int mouseX = graphics.mouseX();
-        int mouseY = graphics.mouseY();
-        float delta = graphics.partialTicks();
         if (!seeThrough()) {
             super.extractBackground(graphics);
         }

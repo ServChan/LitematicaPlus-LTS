@@ -2,6 +2,9 @@ package org.lts.litematicaplus;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.file.Files;
@@ -14,13 +17,13 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.loader.api.FabricLoader;
 import org.lts.litematicaplus.util.AtomicFilePersistence;
+import org.lts.litematicaplus.util.JsonSchema;
 import org.lts.litematicaplus.util.Workers;
 
 public final class SessionStore {
     static final int SCHEMA_VERSION = 1;
     private static final int MAX_SCOPES = 512;
     private static final int MAX_REMOVED_CELLS = 100_000;
-    private static final int MAX_BOXES = 256;
     private static final int MAX_COLLECTED = 4096;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final SessionStore INSTANCE = new SessionStore(
@@ -124,6 +127,7 @@ public final class SessionStore {
     private FileData data = new FileData();
     private boolean readOnly;
     private boolean loaded;
+    private boolean preserveBackup;
     private volatile boolean retry;
     private final AtomicReference<FileData> pending = new AtomicReference<>();
 
@@ -145,9 +149,14 @@ public final class SessionStore {
         }
         FileData recovered = read(this.backup);
         if (recovered != null) {
+            if (recovered.schemaVersion > SCHEMA_VERSION) {
+                accept(recovered);
+                return;
+            }
             try {
                 AtomicFilePersistence.restoreBackup(this.path, this.backup);
             } catch (IOException exception) {
+                this.preserveBackup = true;
                 LitematicaPlusClient.LOGGER.warn("Could not restore session backup {}", this.backup, exception);
             }
             accept(recovered);
@@ -196,11 +205,14 @@ public final class SessionStore {
     }
 
     public synchronized void save(String key, ScopeData scope) {
-        if (key == null || key.isBlank() || this.readOnly) {
+        if (key == null || key.isBlank()) {
             return;
         }
         if (!this.loaded) {
             load();
+        }
+        if (this.readOnly) {
+            return;
         }
         ScopeData clean = sanitize(copy(scope));
         ScopeData previous = this.data.scopes.get(key);
@@ -214,41 +226,52 @@ public final class SessionStore {
             this.data.scopes.remove(oldest);
         }
         this.pending.set(this.data.snapshot());
+        enqueueWrite();
+    }
+
+    void retryPending() {
+        if (this.retry) {
+            enqueueWrite();
+        }
+    }
+
+    private void enqueueWrite() {
         try {
-            Workers.writer().execute(this::writePending);
+            Workers.writer().execute(this::flushBlocking);
         } catch (RejectedExecutionException exception) {
-            writePending();
+            this.retry = true;
         }
     }
 
     synchronized void saveBlocking(String key, ScopeData scope) {
-        if (key == null || key.isBlank() || this.readOnly) {
+        if (key == null || key.isBlank()) {
             return;
         }
-        this.loaded = true;
+        if (!this.loaded) {
+            load();
+        }
+        if (this.readOnly) {
+            return;
+        }
         this.data.scopes.put(key, sanitize(copy(scope)));
-        FileData snapshot = this.data.snapshot();
         synchronized (this.path) {
-            this.pending.set(null);
-            writeNow(snapshot);
+            this.pending.set(this.data.snapshot());
+            flushBlocking();
         }
     }
 
-    private void writePending() {
+    void flushBlocking() {
         synchronized (this.path) {
             FileData snapshot = this.pending.getAndSet(null);
-            if (snapshot != null) {
-                writeNow(snapshot);
+            if (snapshot == null) {
+                return;
             }
-        }
-    }
-
-    private void writeNow(FileData snapshot) {
-        synchronized (this.path) {
             try {
-                AtomicFilePersistence.write(this.path, this.backup, GSON.toJson(snapshot));
+                AtomicFilePersistence.write(this.path, this.preserveBackup ? null : this.backup, GSON.toJson(snapshot));
+                this.preserveBackup = false;
                 this.retry = false;
             } catch (IOException | RuntimeException exception) {
+                this.pending.compareAndSet(null, snapshot);
                 this.retry = true;
                 LitematicaPlusClient.LOGGER.error("Could not save session {}", this.path, exception);
             }
@@ -276,7 +299,22 @@ public final class SessionStore {
             return null;
         }
         try (Reader reader = Files.newBufferedReader(file)) {
-            return GSON.fromJson(reader, FileData.class);
+            JsonElement document = JsonParser.parseReader(reader);
+            if (!(document instanceof JsonObject root)) {
+                return null;
+            }
+            JsonElement scopes = root.get("scopes");
+            if (!JsonSchema.newer(root, "schemaVersion", SCHEMA_VERSION)) {
+                return scopes != null && scopes.isJsonObject() ? GSON.fromJson(root, FileData.class) : null;
+            }
+            FileData future;
+            try {
+                future = GSON.fromJson(root, FileData.class);
+            } catch (RuntimeException incompatibleFields) {
+                future = new FileData();
+            }
+            future.schemaVersion = Math.max(SCHEMA_VERSION + 1, future.schemaVersion);
+            return future;
         } catch (IOException | RuntimeException exception) {
             LitematicaPlusClient.LOGGER.warn("Could not read session file {}", file, exception);
             return null;
@@ -355,9 +393,6 @@ public final class SessionStore {
         }
         scope.area.boxes.removeIf(box -> box == null || box.a != null && box.a.length != 3
                 || box.b != null && box.b.length != 3);
-        if (scope.area.boxes.size() > MAX_BOXES) {
-            scope.area.boxes = new ArrayList<>(scope.area.boxes.subList(0, MAX_BOXES));
-        }
         for (BoxData box : scope.area.boxes) {
             box.name = limit(box.name, 64);
         }
