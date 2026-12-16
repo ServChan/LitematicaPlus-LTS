@@ -77,6 +77,7 @@ public final class LitematicaPlusClient implements ClientModInitializer {
         LayerAdvance.tick(minecraft);
         TopView.tick(minecraft);
         Hotkeys.tick(minecraft);
+        NewPlayerHint.tick(minecraft);
         SyncmaticaClient.get().tick();
         ZoneManager.get().tick(minecraft);
     }

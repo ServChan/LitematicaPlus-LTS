@@ -11,7 +11,6 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
-import org.lts.litematicaplus.LitematicaPlusClient;
 import org.lts.litematicaplus.verify.MismatchType;
 import org.lts.litematicaplus.verify.SectionVerdict;
 import org.lts.litematicaplus.world.GhostSection;
@@ -43,7 +42,6 @@ public final class SectionMesher {
     private static final int[][] EDGE_FACES = {{0, 2}, {0, 3}, {1, 2}, {1, 3}, {4, 2}, {5, 2}, {4, 3}, {5, 3},
             {4, 0}, {5, 0}, {4, 1}, {5, 1}};
 
-    private static final java.util.concurrent.atomic.AtomicInteger MESH_FAILURES = new java.util.concurrent.atomic.AtomicInteger();
     private final BlockVertexWriter ghost = new BlockVertexWriter(1 << 18);
     private final NativeWriter fill = new NativeWriter(1 << 14);
     private final NativeWriter lines = new NativeWriter(1 << 14);
@@ -116,6 +114,7 @@ public final class SectionMesher {
         int ghostVertices = 0;
         int fillVertices = 0;
         int lineVertices = 0;
+        Throwable meshFailure = null;
         this.specials.clear();
         boolean inLayer = job.layer().intersects(sectionX << 4, sectionY << 4, sectionZ << 4,
                 (sectionX << 4) + 15, (sectionY << 4) + 15, (sectionZ << 4) + 15);
@@ -154,10 +153,7 @@ public final class SectionMesher {
             this.specials.clear();
             java.util.Arrays.fill(this.faceColors, 0);
             java.util.Arrays.fill(this.faceUsed, false);
-            if (MESH_FAILURES.getAndIncrement() < 5) {
-                LitematicaPlusClient.LOGGER.error("Could not mesh a schematic section; it keeps its verdict without a mesh",
-                        exception);
-            }
+            meshFailure = exception;
         } catch (Throwable throwable) {
             MemoryUtil.memFree(ghostData);
             MemoryUtil.memFree(fillData);
@@ -165,7 +161,7 @@ public final class SectionMesher {
             throw throwable;
         }
         return new MeshResult(job.sectionKey(), job.generation(), job.revision(), verdict,
-                this.specials.toIntArray(), ghostData, ghostVertices, fillData, fillVertices, lineData, lineVertices, null);
+                this.specials.toIntArray(), ghostData, ghostVertices, fillData, fillVertices, lineData, lineVertices, meshFailure);
     }
 
     private void buildGhost(SectionJob job, SectionVerdict verdict, GhostBlockView view, int originX, int originY,

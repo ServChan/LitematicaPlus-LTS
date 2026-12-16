@@ -16,6 +16,7 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import org.lts.litematicaplus.Hotkeys;
+import org.lts.litematicaplus.NewPlayerHint;
 import org.lts.litematicaplus.Session;
 import org.lts.litematicaplus.SessionStore;
 import org.lts.litematicaplus.compat.Addons;
@@ -343,7 +344,13 @@ public final class HubScreen extends Screen {
         int closeX = this.width - this.closeWidth - 8;
         addRenderableWidget(FlatButton.secondary(closeX, 5, this.closeWidth, close, pressed -> onClose()));
         int titleRight = 10 + this.font.width(this.title) + 10;
-        addPlacementSwitcher(titleRight, closeX);
+        Component guide = Component.translatable("litematicaplus.guide.title");
+        int guideWidth = this.font.width(guide) + 14;
+        int guideX = closeX - guideWidth - 4;
+        addRenderableWidget(FlatButton.secondary(guideX, 5, guideWidth, guide,
+                pressed -> this.minecraft.gui.setScreen(new NewPlayerGuideScreen(this))));
+        addPlacementSwitcher(titleRight, guideX);
+        NewPlayerHint.markSeen();
         this.navLabels.clear();
         int y = Theme.HEADER_HEIGHT + 6;
         List<Tab> extra = tabs.stream().filter(EXTRA::contains).toList();
@@ -368,6 +375,10 @@ public final class HubScreen extends Screen {
                     this.more = !this.more;
                     rebuildNow(() -> this.moreButton);
                 }).withWarning(() -> !this.more && Addons.needsAttention()));
+        if (widestHeader > this.sidebarWidth - 2 * NAV_MARGIN - 10) {
+            this.moreButton.withDisplayLabel(Component.translatable("litematicaplus.compact.menu.more",
+                    this.more ? "\u25be" : "\u25b8"));
+        }
         if (this.more) {
             addNavTabs(y + moreHeight + 2, extra);
         }
@@ -396,6 +407,9 @@ public final class HubScreen extends Screen {
             FlatButton button = new FlatButton(NAV_INDENT, y, this.sidebarWidth - NAV_INDENT - NAV_MARGIN,
                     buttonHeight, entry.title(), FlatButton.Style.TAB,
                     pressed -> switchTab(entry)).withState(() -> this.tab == entry);
+            if (entry == Tab.OVERVIEW && this.font.width(entry.title()) > button.getWidth() - 13) {
+                button.withDisplayLabel(Component.translatable("litematicaplus.compact.tab.overview"));
+            }
             if (entry == Tab.ADDONS) {
                 button.withWarning(Addons::needsAttention);
             }

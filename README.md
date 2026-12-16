@@ -5,7 +5,7 @@
 [![Minecraft Version](https://img.shields.io/badge/Minecraft-26.3-brightgreen?style=flat-square&logo=minecraft)](README.md)
 [![Platform](https://img.shields.io/badge/Platform-Fabric-blue?style=flat-square&logo=fabric)](README.md)
 [![Java Target](https://img.shields.io/badge/Java-25-orange?style=flat-square&logo=openjdk)](README.md)
-[![Mod Version](https://img.shields.io/badge/Version-1.0.12-purple?style=flat-square)](README.md)
+[![Mod Version](https://img.shields.io/badge/Version-1.0.15-purple?style=flat-square)](README.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
 
 Schematic holograms, area selection, verification, material lists, easy place and paste. A from-scratch, standalone replacement for Litematica that reads and writes `.litematic` files.
@@ -103,9 +103,9 @@ Schematic holograms, area selection, verification, material lists, easy place an
 
 ### Установка
 
-1. **Fabric Loader** `0.19.3+` и **Fabric API** `0.161.0+26.3`.
+1. **Fabric Loader** `0.19.5` и **Fabric API** `0.161.0+26.3` (проверенная конфигурация).
 2. Отключите Litematica, MaLiLib и EasyPlaceFix, если они стоят: их функции уже внутри мода. Мод ставится вместо Litematica, а не вместе с ней: если обе лежат в `mods/`, при запуске поверх главного меню появится предупреждение.
-3. Скопируйте `litematica-plus-lts-1.0.12.jar` из `build/libs/` в папку `mods/`.
+3. Из `build/libs/` скопируйте в `mods/` **ровно один** из перечисленных ниже JAR. Сначала уберите из этого профиля остальные варианты и прежние версии Litematica Plus LTS.
 4. **Mod Menu** — опционально, открывает меню мода из списка модов.
 
 **Требования:** Minecraft `26.3` · Java `25` · только клиент.
@@ -113,12 +113,17 @@ Schematic holograms, area selection, verification, material lists, easy place an
 ### Сборка
 
 ```powershell
-.\gradlew.bat clean build
+.\gradlew.bat build
 ```
 
-Готовый JAR: `build/libs/litematica-plus-lts-1.0.12.jar`.
+В `build/libs/` собираются четыре варианта:
 
-Рядом собирается отдельная версия с принтером: `build/libs/litematica-plus-lts-1.0.12-printer.jar` (задача `printerJar`). В `mods/` кладётся только один из двух файлов. Многие серверы запрещают принтеры, в обычной версии его кода нет. Подробности: [версия с принтером](docs/USER_GUIDE_RU.md#версия-с-принтером).
+- `litematica-plus-lts-1.0.15.jar` — Base, обычная версия.
+- `litematica-plus-lts-1.0.15-delta.jar` — Delta, клановый ХАБ (без принтера).
+- `litematica-plus-lts-1.0.15-printer.jar` — Printer, версия с принтером (без ХАБа).
+- `litematica-plus-lts-1.0.15-delta-printer.jar` — Delta + Printer, ХАБ и принтер.
+
+Проверка состава архивов: `.\gradlew.bat verifyReleaseArchives`. Это не запуск Minecraft. Многие серверы запрещают принтеры; в Base и Delta их кода нет.
 
 Команды проверки на своих схемах и игровых тестов: [раздел в руководстве](docs/USER_GUIDE_RU.md#проверка-и-автотесты).
 
@@ -215,9 +220,9 @@ The files are written atomically, with a `.bak` backup.
 
 ### Installation
 
-1. **Fabric Loader** `0.19.3+` and **Fabric API** `0.161.0+26.3`.
+1. **Fabric Loader** `0.19.5` and **Fabric API** `0.161.0+26.3` (tested configuration).
 2. Disable Litematica, MaLiLib and EasyPlaceFix if they are installed: their features are already inside the mod. The mod replaces Litematica rather than going alongside it: if both are in `mods/`, a warning appears over the title screen at startup.
-3. Copy `litematica-plus-lts-1.0.12.jar` from `build/libs/` into `mods/`.
+3. Copy **exactly one** JAR listed below from `build/libs/` into `mods/`. Remove every other Litematica Plus LTS flavor and older version from this profile first.
 4. **Mod Menu** — optional, opens the mod's menu from the mod list.
 
 **Requirements:** Minecraft `26.3` · Java `25` · client-only.
@@ -225,12 +230,17 @@ The files are written atomically, with a `.bak` backup.
 ### Building
 
 ```powershell
-.\gradlew.bat clean build
+.\gradlew.bat build
 ```
 
-Output JAR: `build/libs/litematica-plus-lts-1.0.12.jar`.
+Four editions are built in `build/libs/`:
 
-A separate printer edition is built next to it: `build/libs/litematica-plus-lts-1.0.12-printer.jar` (task `printerJar`). Put only one of the two files into `mods/`. Many servers forbid printers, and the regular edition has no printer code. Details: [printer edition](docs/USER_GUIDE_EN.md#printer-edition).
+- `litematica-plus-lts-1.0.15.jar` — Base, standard edition.
+- `litematica-plus-lts-1.0.15-delta.jar` — Delta, clan hub without printer.
+- `litematica-plus-lts-1.0.15-printer.jar` — Printer, printer without clan hub.
+- `litematica-plus-lts-1.0.15-delta-printer.jar` — Delta + Printer, both add-ons.
+
+Check the contents of the archives: `.\gradlew.bat verifyReleaseArchives`. This does not start Minecraft. Many servers forbid printers; Base and Delta contain no printer code.
 
 Commands for checking your own schematics and for the in-game tests: [section in the guide](docs/USER_GUIDE_EN.md#checks-and-automated-tests).
 

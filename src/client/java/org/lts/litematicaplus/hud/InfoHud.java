@@ -60,6 +60,7 @@ public final class InfoHud {
     private static final TextMemo ZONE = new TextMemo();
     private static final TextMemo TUNING = new TextMemo();
     private static final TextMemo RENDER_FAILED = new TextMemo();
+    private static final TextMemo SECTION_FAILED = new TextMemo();
     private static final TextMemo DIAG_SECTIONS = new TextMemo();
     private static final TextMemo DIAG_WORK = new TextMemo();
     private static final TextMemo DIAG_DEPTH = new TextMemo();
@@ -254,7 +255,9 @@ public final class InfoHud {
         SchematicPlacement placement = PlacementManager.get().visibleSelection();
         NoteTuner.Progress tuned = config.noteTuningHud ? tuning : null;
         boolean tuningActive = tuned != null && tuned.blocks() > 0;
-        if (placement == null && !tool && !PasteController.active() && !GhostRenderer.failed() && !tuningActive) {
+        boolean rendererFailed = GhostRenderer.failed();
+        int unavailable = GhostEngine.get().unavailableMeshSections();
+        if (placement == null && !tool && !PasteController.active() && !rendererFailed && unavailable == 0 && !tuningActive) {
             return 0;
         }
         Font font = minecraft.font;
@@ -290,7 +293,7 @@ public final class InfoHud {
         if (tuningActive) {
             lines++;
         }
-        if (GhostRenderer.failed()) {
+        if (rendererFailed || unavailable > 0) {
             lines++;
         }
         if (config.hudDiagnostics) {
@@ -390,9 +393,12 @@ public final class InfoHud {
             graphics.text(font, targetLine, textX, cursor, Theme.TEXT_BRIGHT, false);
             cursor += LINE;
         }
-        if (GhostRenderer.failed()) {
-            graphics.text(font, text(RENDER_FAILED, font, "litematicaplus.hud.render_failed"), textX, cursor,
-                    Theme.DANGER, false);
+        if (rendererFailed || unavailable > 0) {
+            var warning = rendererFailed
+                    ? text(RENDER_FAILED, font, "litematicaplus.hud.render_failed")
+                    : text(SECTION_FAILED, font, null, unavailable, 0L, 0L,
+                            () -> Component.translatable("litematicaplus.hud.section_failed", unavailable));
+            graphics.text(font, warning, textX, cursor, Theme.DANGER, false);
             cursor += LINE;
         }
         if (config.hudDiagnostics) {

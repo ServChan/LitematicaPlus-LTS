@@ -5,6 +5,7 @@ import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -162,13 +163,21 @@ public final class SchematicIo {
     }
 
     public static void write(Path path, Schematic schematic) throws IOException {
+        write(path, schematic, true);
+    }
+
+    public static void writeNew(Path path, Schematic schematic) throws IOException {
+        write(path, schematic, false);
+    }
+
+    private static void write(Path path, Schematic schematic, boolean replace) throws IOException {
         requireKnownBlocks(schematic);
         SchematicExport.Format format = SchematicExport.Format.of(path.getFileName().toString());
         if (format == SchematicExport.Format.BLUEPRINT) {
-            writeBlueprint(path, schematic);
+            writeBlueprint(path, schematic, replace);
             return;
         }
-        writeRoot(path, format == null ? LitematicCodec.write(schematic) : SchematicExport.encode(schematic, format));
+        writeRoot(path, format == null ? LitematicCodec.write(schematic) : SchematicExport.encode(schematic, format), replace);
     }
 
     public static void requireKnownBlocks(Schematic schematic) throws LocalizedException {
@@ -179,17 +188,13 @@ public final class SchematicIo {
         }
     }
 
-    private static void writeBlueprint(Path path, Schematic schematic) throws IOException {
-        Path parent = path.toAbsolutePath().getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-        Path temp = path.resolveSibling(path.getFileName() + ".tmp");
+    private static void writeBlueprint(Path path, Schematic schematic, boolean replace) throws IOException {
+        Path temp = temporaryInTargetDirectory(path);
         try {
             try (OutputStream output = new BufferedOutputStream(Files.newOutputStream(temp))) {
                 AxiomBlueprintCodec.write(output, schematic);
             }
-            AtomicFilePersistence.replace(temp, path);
+            publish(temp, path, replace);
         } finally {
             Files.deleteIfExists(temp);
         }
@@ -224,7 +229,7 @@ public final class SchematicIo {
             throw new LocalizedException("litematicaplus.error.embed_format",
                     "Not a schematic file, the placement was not written: " + path.getFileName());
         }
-        writeRoot(path, root);
+        writeRoot(path, root, true);
     }
 
     private static void putIntoMetadata(CompoundTag holder, EmbeddedPlacement placement) {
@@ -234,10 +239,10 @@ public final class SchematicIo {
     }
 
     private static void writeBytes(Path path, byte[] bytes) throws IOException {
-        Path temp = path.resolveSibling(path.getFileName() + ".tmp");
+        Path temp = temporaryInTargetDirectory(path);
         try {
             Files.write(temp, bytes);
-            AtomicFilePersistence.replace(temp, path);
+            publish(temp, path, true);
         } finally {
             Files.deleteIfExists(temp);
         }
@@ -248,25 +253,51 @@ public final class SchematicIo {
     }
 
     public static Path export(Path source, SchematicExport.Format format, Path directory) throws IOException {
-        Schematic schematic = read(source);
-        String base = baseName(source);
-        Path target = directory.resolve(base + format.extension());
-        for (int suffix = 2; Files.exists(target); suffix++) {
-            target = directory.resolve(base + "_" + suffix + format.extension());
-        }
-        write(target, schematic);
-        return target;
+        return export(source, format, directory, false);
     }
 
-    private static void writeRoot(Path path, CompoundTag root) throws IOException {
-        Path parent = path.toAbsolutePath().getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
+    public static Path export(Path source, SchematicExport.Format format, Path directory, boolean includePlacement)
+            throws IOException {
+        Schematic schematic = read(source);
+        if (!includePlacement) {
+            schematic.metadata().placement = null;
         }
-        Path temp = path.resolveSibling(path.getFileName() + ".tmp");
+        String base = baseName(source);
+        for (int suffix = 1; suffix > 0; suffix++) {
+            Path target = directory.resolve(base + (suffix == 1 ? "" : "_" + suffix) + format.extension());
+            if (Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                continue;
+            }
+            try {
+                writeNew(target, schematic);
+                return target;
+            } catch (FileAlreadyExistsException exception) {
+                // A concurrent export or application won this filename; never replace it.
+            }
+        }
+        throw new IOException("No free export filename for " + base);
+    }
+
+    private static Path temporaryInTargetDirectory(Path path) throws IOException {
+        Path parent = path.toAbsolutePath().getParent();
+        Files.createDirectories(parent);
+        return Files.createTempFile(parent, ".litematica-write-", ".tmp");
+    }
+
+    private static void publish(Path temp, Path path, boolean replace) throws IOException {
+        if (replace) {
+            AtomicFilePersistence.replace(temp, path);
+        } else {
+            // ATOMIC_MOVE may overwrite even without REPLACE_EXISTING; plain move must not.
+            Files.move(temp, path);
+        }
+    }
+
+    private static void writeRoot(Path path, CompoundTag root, boolean replace) throws IOException {
+        Path temp = temporaryInTargetDirectory(path);
         try {
             NbtIo.writeCompressed(root, temp);
-            AtomicFilePersistence.replace(temp, path);
+            publish(temp, path, replace);
         } finally {
             Files.deleteIfExists(temp);
         }

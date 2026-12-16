@@ -20,6 +20,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Pattern;
 import net.fabricmc.loader.api.FabricLoader;
+import org.lts.litematicaplus.LitematicaPlusClient;
 import org.lts.litematicaplus.util.AtomicFilePersistence;
 
 public final class SchematicTrash {
@@ -62,6 +63,7 @@ public final class SchematicTrash {
 
     private final Path root;
     private List<Item> items;
+    private boolean preserveBackup;
 
     public static synchronized SchematicTrash global() {
         if (global == null) {
@@ -154,9 +156,14 @@ public final class SchematicTrash {
         Files.createDirectories(folder);
         Path target = free(folder.resolve(item.name));
         Files.move(source, target);
-        removeEmptyFolder(source.getParent());
         this.items.remove(item);
-        save();
+        try {
+            removeEmptyFolder(source.getParent());
+            save();
+        } catch (IOException exception) {
+            // The file is already safe. Report the actual restore path, not a false failure.
+            LitematicaPlusClient.LOGGER.warn("Restored {} but could not tidy the trash index", target, exception);
+        }
         return target;
     }
 
@@ -286,29 +293,93 @@ public final class SchematicTrash {
         if (this.items != null) {
             return;
         }
-        this.items = new ArrayList<>();
         Path index = this.root.resolve(INDEX);
-        if (!Files.isRegularFile(index)) {
+        List<Item> primary = readIndex(index);
+        this.items = new ArrayList<>();
+        if (primary != null) {
+            addIndexItems(primary);
             return;
         }
+
+        // Preserve the last good backup rather than rotating a broken main index over it.
+        this.preserveBackup = true;
+        List<Item> backup = readIndex(index.resolveSibling(INDEX + ".bak"));
+        if (backup != null) {
+            addIndexItems(backup);
+        }
+        recoverUnindexedFiles();
+    }
+
+    private static List<Item> readIndex(Path index) {
+        if (!Files.isRegularFile(index, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
         try (Reader reader = Files.newBufferedReader(index)) {
-            List<Item> read = GSON.fromJson(reader, LIST);
-            if (read != null) {
-                for (Item item : read) {
-                    if (valid(item) && !contains(item.id)) {
-                        item.original = item.original == null ? "" : item.original;
-                        this.items.add(item);
-                    }
+            return GSON.fromJson(reader, LIST);
+        } catch (IOException | JsonParseException exception) {
+            return null;
+        }
+    }
+
+    private void addIndexItems(List<Item> items) {
+        for (Item item : items) {
+            if (valid(item) && !contains(item.id)) {
+                item.original = item.original == null ? "" : item.original;
+                this.items.add(item);
+            }
+        }
+    }
+
+    private void recoverUnindexedFiles() {
+        if (!Files.isDirectory(this.root, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        try (var folders = Files.newDirectoryStream(this.root)) {
+            for (Path folder : folders) {
+                String slot = folder.getFileName().toString();
+                if (SLOT.matcher(slot).matches() && !contains(slot)
+                        && Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) {
+                    recoverSlot(folder, slot);
                 }
             }
-        } catch (IOException | JsonParseException exception) {
-            this.items = new ArrayList<>();
+        } catch (IOException exception) {
+            LitematicaPlusClient.LOGGER.warn("Could not list trash folders for recovery {}", this.root, exception);
+        }
+    }
+
+    private void recoverSlot(Path folder, String slot) {
+        try (var files = Files.newDirectoryStream(folder)) {
+            Path candidate = null;
+            for (Path file : files) {
+                if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && SchematicIo.isSupported(file)) {
+                    if (candidate != null) {
+                        // Ambiguous folders are left untouched for manual recovery.
+                        return;
+                    }
+                    candidate = file;
+                }
+            }
+            if (candidate == null) {
+                return;
+            }
+            Item item = new Item();
+            item.id = slot;
+            item.name = candidate.getFileName().toString();
+            item.deletedAt = System.currentTimeMillis();
+            item.size = Files.size(candidate);
+            if (checkedFile(item).equals(candidate)) {
+                this.items.add(item);
+            }
+        } catch (IOException exception) {
+            // Leave an inaccessible slot and its contents alone.
         }
     }
 
     private void save() throws IOException {
         Files.createDirectories(this.root);
         Path index = this.root.resolve(INDEX);
-        AtomicFilePersistence.write(index, index.resolveSibling(INDEX + ".bak"), GSON.toJson(this.items, LIST));
+        AtomicFilePersistence.write(index, this.preserveBackup ? null : index.resolveSibling(INDEX + ".bak"),
+                GSON.toJson(this.items, LIST));
+        this.preserveBackup = false;
     }
 }

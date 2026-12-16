@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.stream.Stream;
@@ -31,6 +32,7 @@ import org.lts.litematicaplus.placement.PlacementManager;
 import org.lts.litematicaplus.placement.SchematicPlacement;
 import org.lts.litematicaplus.preview.PreviewService;
 import org.lts.litematicaplus.schematic.EmbeddedPlacement;
+import org.lts.litematicaplus.schematic.Schematic;
 import org.lts.litematicaplus.schematic.SchematicExport;
 import org.lts.litematicaplus.schematic.SchematicIo;
 import org.lts.litematicaplus.schematic.SchematicTrash;
@@ -93,6 +95,8 @@ final class SchematicsView extends TabView {
     private FlatButton moreDrawerButton;
     private boolean editingPlace;
     private boolean placeSaving;
+    private boolean placing;
+    private int placeRequest;
     private String[] placeFields = {"", "", ""};
     private Rotation placeRotation = Rotation.NONE;
     private Mirror placeMirror = Mirror.NONE;
@@ -118,6 +122,7 @@ final class SchematicsView extends TabView {
     private Component metadataError;
     private int detailX;
     private int detailWidth;
+    private boolean compactToolbar;
     private PreviewWidget preview;
     private int previewSide;
     private final TextMemo parentText = new TextMemo();
@@ -226,7 +231,10 @@ final class SchematicsView extends TabView {
         });
         int bottomY = this.top + this.height - Theme.CONTROL_HEIGHT;
         int listTop = sortY + Theme.CONTROL_HEIGHT + 4;
-        int createY = bottomY - Theme.CONTROL_HEIGHT - 4;
+        int rowPitch = Theme.CONTROL_HEIGHT + 4;
+        this.compactToolbar = listWidth < 170 || this.detailWidth < 184;
+        int libraryY = this.compactToolbar ? bottomY - rowPitch : bottomY;
+        int createY = libraryY - rowPitch - (this.compactToolbar && this.drawer != Drawer.NONE ? rowPitch : 0);
         add(FlatButton.secondary(this.left, createY, listWidth, tr("litematicaplus.tab.area"),
                 button -> this.screen.switchTab(HubScreen.Tab.AREA)));
         this.list = add(new ListPanel<Entry>(this.left, listTop, listWidth,
@@ -236,28 +244,31 @@ final class SchematicsView extends TabView {
                 .onSelect(this::select)
                 .onActivate(this::activate)
                 .empty(tr("litematicaplus.schematics.empty_title"), tr("litematicaplus.schematics.empty_hint")));
-        int libThird = (listWidth - Theme.GAP * 2) / 3;
-        add(FlatButton.secondary(this.left, bottomY, libThird, tr("litematicaplus.schematics.open_folder"),
+        int libraryWidth = this.compactToolbar ? this.width : listWidth;
+        int libThird = (libraryWidth - Theme.GAP * 2) / 3;
+        add(FlatButton.secondary(this.left, libraryY, libThird, tr("litematicaplus.schematics.open_folder"),
                 button -> openFolder()));
-        add(FlatButton.secondary(this.left + libThird + Theme.GAP, bottomY, libThird,
+        add(FlatButton.secondary(this.left + libThird + Theme.GAP, libraryY, libThird,
                 tr("litematicaplus.schematics.refresh"), button -> {
                     PreviewService.retryFailed();
                     reload();
                 }));
-        add(FlatButton.secondary(this.left + (libThird + Theme.GAP) * 2, bottomY,
-                listWidth - (libThird + Theme.GAP) * 2, tr("litematicaplus.trash.open"),
+        add(FlatButton.secondary(this.left + (libThird + Theme.GAP) * 2, libraryY,
+                libraryWidth - (libThird + Theme.GAP) * 2, tr("litematicaplus.trash.open"),
                 button -> this.minecraft.gui.setScreen(new TrashScreen(this.screen))))
                 .withHint(tr("litematicaplus.trash.open.tip", SchematicTrash.KEEP_DAYS));
-        int third = (this.detailWidth - Theme.GAP * 2) / 3;
+        int toolbarX = this.compactToolbar ? this.left : this.detailX;
+        int toolbarWidth = this.compactToolbar ? this.width : this.detailWidth;
+        int third = (toolbarWidth - Theme.GAP * 2) / 3;
         int secondaryY = bottomY;
-        this.materialsButton = add(FlatButton.secondary(this.detailX, secondaryY, third,
+        this.materialsButton = add(FlatButton.secondary(toolbarX, secondaryY, third,
                 tr("litematicaplus.schematics.materials"), button -> openMaterials()));
         this.materialsButton.withHint(tr("litematicaplus.schematics.materials.tip"));
-        this.exportDrawerButton = add(FlatButton.secondary(this.detailX + third + Theme.GAP, secondaryY, third,
+        this.exportDrawerButton = add(FlatButton.secondary(toolbarX + third + Theme.GAP, secondaryY, third,
                 tr("litematicaplus.materials.export"), button -> toggleDrawer(Drawer.EXPORT))
                 .withState(() -> this.drawer == Drawer.EXPORT));
-        this.moreDrawerButton = add(FlatButton.secondary(this.detailX + (third + Theme.GAP) * 2, secondaryY,
-                this.detailWidth - (third + Theme.GAP) * 2, tr("litematicaplus.schematics.more_actions"),
+        this.moreDrawerButton = add(FlatButton.secondary(toolbarX + (third + Theme.GAP) * 2, secondaryY,
+                toolbarWidth - (third + Theme.GAP) * 2, tr("litematicaplus.schematics.more_actions"),
                 button -> toggleDrawer(Drawer.MORE)).withState(() -> this.drawer == Drawer.MORE));
         this.exportSponge = null;
         this.exportStructure = null;
@@ -265,30 +276,30 @@ final class SchematicsView extends TabView {
         this.compareButton = null;
         this.placeEditButton = null;
         this.deleteButton = null;
-        int placeY = secondaryY - Theme.CONTROL_HEIGHT - 4;
+        int placeY = libraryY - rowPitch;
         if (this.drawer == Drawer.EXPORT) {
             int drawerY = placeY;
-            this.exportSponge = add(FlatButton.secondary(this.detailX, drawerY, third,
+            this.exportSponge = add(FlatButton.secondary(toolbarX, drawerY, third,
                     tr("litematicaplus.schematics.export_sponge"), button -> export(SchematicExport.Format.SPONGE)));
-            this.exportStructure = add(FlatButton.secondary(this.detailX + third + Theme.GAP, drawerY, third,
+            this.exportStructure = add(FlatButton.secondary(toolbarX + third + Theme.GAP, drawerY, third,
                     tr("litematicaplus.schematics.export_structure"), button -> export(SchematicExport.Format.STRUCTURE)));
-            this.exportBlueprint = add(FlatButton.secondary(this.detailX + (third + Theme.GAP) * 2, drawerY,
-                    this.detailWidth - (third + Theme.GAP) * 2, tr("litematicaplus.schematics.export_blueprint"),
+            this.exportBlueprint = add(FlatButton.secondary(toolbarX + (third + Theme.GAP) * 2, drawerY,
+                    toolbarWidth - (third + Theme.GAP) * 2, tr("litematicaplus.schematics.export_blueprint"),
                     button -> export(SchematicExport.Format.BLUEPRINT)));
             this.exportBlueprint.setTooltip(Tooltip.create(tr(AxiomBridge.installed()
                     ? "litematicaplus.schematics.export_blueprint.tip_axiom" : "litematicaplus.schematics.export_blueprint.tip")));
-            placeY = drawerY - Theme.CONTROL_HEIGHT - 4;
+            placeY = drawerY - rowPitch;
         } else if (this.drawer == Drawer.MORE) {
             int drawerY = placeY;
-            this.compareButton = add(FlatButton.secondary(this.detailX, drawerY, third,
+            this.compareButton = add(FlatButton.secondary(toolbarX, drawerY, third,
                     tr("litematicaplus.schematics.compare"), button -> openCompare()));
             this.compareButton.withHint(tr("litematicaplus.schematics.compare.tip"));
-            this.placeEditButton = add(FlatButton.secondary(this.detailX + third + Theme.GAP, drawerY, third,
+            this.placeEditButton = add(FlatButton.secondary(toolbarX + third + Theme.GAP, drawerY, third,
                     tr("litematicaplus.schematics.edit_place"), button -> openPlaceEditor()));
             this.placeEditButton.withHint(tr("litematicaplus.schematics.edit_place.tip"));
-            this.deleteButton = add(FlatButton.danger(this.detailX + (third + Theme.GAP) * 2, drawerY,
-                    this.detailWidth - (third + Theme.GAP) * 2, deleteLabel(), button -> delete()));
-            placeY = drawerY - Theme.CONTROL_HEIGHT - 4;
+            this.deleteButton = add(FlatButton.danger(toolbarX + (third + Theme.GAP) * 2, drawerY,
+                    toolbarWidth - (third + Theme.GAP) * 2, deleteLabel(), button -> delete()));
+            placeY = drawerY - rowPitch;
         }
         this.placeRowWidth = this.detailWidth;
         this.placeSavedButton = add(FlatButton.primary(this.detailX, placeY, this.placeRowWidth,
@@ -354,7 +365,7 @@ final class SchematicsView extends TabView {
     }
 
     private int panelHeight() {
-        int rows = this.drawer == Drawer.NONE ? 2 : 3;
+        int rows = (this.drawer == Drawer.NONE ? 2 : 3) + (this.compactToolbar ? 1 : 0);
         return this.height - (Theme.CONTROL_HEIGHT + 4) * rows;
     }
 
@@ -380,7 +391,7 @@ final class SchematicsView extends TabView {
         }
         if (this.placeButton != null) {
             boolean placeable = this.selected != null && !this.selected.directory() && this.minecraft.player != null
-                    && !this.editingPlace;
+                    && !this.editingPlace && !this.placing && this.metadataError == null;
             EmbeddedPlacement saved = savedPlacement();
             this.placeButton.visible = !folder;
             this.placeButton.active = placeable;
@@ -399,7 +410,7 @@ final class SchematicsView extends TabView {
                 this.placeButton.setMessage(tr("litematicaplus.schematics.place"));
             }
         }
-        boolean file = this.selected != null && !this.selected.directory() && !this.exporting && !this.editingPlace;
+        boolean file = this.selected != null && !this.selected.directory() && !this.exporting && !this.editingPlace && !this.placing;
         if (this.exportDrawerButton != null) {
             this.exportDrawerButton.active = file;
         }
@@ -419,6 +430,12 @@ final class SchematicsView extends TabView {
             this.exportSponge.active = file;
             this.exportStructure.active = file;
             this.exportBlueprint.active = file;
+            Component privacy = tr("litematicaplus.schematics.export_privacy");
+            this.exportSponge.setTooltip(Tooltip.create(privacy));
+            this.exportStructure.setTooltip(Tooltip.create(privacy));
+            this.exportBlueprint.setTooltip(Tooltip.create(tr(AxiomBridge.installed()
+                    ? "litematicaplus.schematics.export_blueprint.tip_axiom" : "litematicaplus.schematics.export_blueprint.tip").copy()
+                    .append("\n").append(privacy)));
         }
         if (this.deleteButton != null) {
             this.deleteButton.active = file && !this.deleting;
@@ -873,6 +890,8 @@ final class SchematicsView extends TabView {
             disarmDelete();
         }
         this.selected = entry;
+        this.placeRequest++;
+        this.placing = false;
         this.metadata = null;
         this.metadataError = null;
         if (this.preview != null) {
@@ -907,13 +926,16 @@ final class SchematicsView extends TabView {
                 this.minecraft.execute(() -> {
                     if (this.selected == entry) {
                         this.metadata = result;
-                        this.metadataError = message;
+                        if (this.metadataError == null) {
+                            this.metadataError = message;
+                        }
                         updateButtons();
                     }
                 });
             });
         } catch (RejectedExecutionException exception) {
             this.metadataError = Notify.describe(exception);
+            updateButtons();
         }
     }
 
@@ -962,26 +984,80 @@ final class SchematicsView extends TabView {
 
     private void placeSaved() {
         EmbeddedPlacement saved = savedPlacement();
-        if (saved == null || this.minecraft.player == null) {
-            return;
+        if (saved != null) {
+            placeValidated(saved);
         }
-        SchematicPlacement placement = PlacementManager.get().createEmbedded(this.selected.path(), saved);
-        Component warning = savedWarning(saved);
-        if (warning != null) {
-            Notify.chat(warning);
-        }
-        Notify.actionBar("litematicaplus.message.placement_restored", placement.name(), saved.x(), saved.y(), saved.z());
-        this.minecraft.gui.setScreen(new PlacementEditorScreen(null, placement));
     }
 
     private void place() {
-        if (this.selected == null || this.selected.directory() || this.minecraft.player == null) {
+        placeValidated(null);
+    }
+
+    private void placeValidated(EmbeddedPlacement saved) {
+        Entry entry = this.selected;
+        var player = this.minecraft.player;
+        var level = this.minecraft.level;
+        if (entry == null || entry.directory() || player == null || level == null || this.placing
+                || this.editingPlace || this.placeSaving || this.metadataError != null) {
             return;
         }
-        SchematicPlacement placement = PlacementManager.get().create(this.selected.path(),
-                this.minecraft.player.blockPosition());
-        Notify.actionBar("litematicaplus.message.placement_created", placement.name());
-        this.minecraft.gui.setScreen(new PlacementEditorScreen(null, placement));
+        BlockPos origin = player.blockPosition();
+        int requestId = ++this.placeRequest;
+        this.placing = true;
+        status(tr("litematicaplus.schematics.placing", entry.name()));
+        updateButtons();
+        try {
+            Workers.io().execute(() -> {
+                Schematic loaded = null;
+                Component failure = null;
+                try {
+                    loaded = SchematicIo.read(entry.path());
+                } catch (IOException | RuntimeException exception) {
+                    failure = Notify.describe(exception);
+                }
+                Schematic result = loaded;
+                Component error = failure;
+                this.minecraft.execute(() -> {
+                    if (requestId != this.placeRequest) {
+                        return;
+                    }
+                    this.placing = false;
+                    if (this.selected != entry || this.minecraft.player != player || this.minecraft.level != level
+                            || this.minecraft.gui.screen() != this.screen || !this.screen.owns(this)) {
+                        updateButtons();
+                        return;
+                    }
+                    if (error != null) {
+                        this.metadataError = error;
+                        status(tr("litematicaplus.schematics.unreadable", error));
+                        updateButtons();
+                        return;
+                    }
+                    if (saved != null && !Objects.equals(saved, result.metadata().placement)) {
+                        // The file changed since its saved coordinates were shown.
+                        METADATA.remove(key(entry));
+                        select(entry);
+                        status(tr("litematicaplus.schematics.placement_changed"));
+                        return;
+                    }
+                    SchematicPlacement placement = PlacementManager.get().createLoaded(entry.path(), origin, saved, result);
+                    if (saved != null) {
+                        Component warning = savedWarning(saved);
+                        if (warning != null) {
+                            Notify.chat(warning);
+                        }
+                        Notify.actionBar("litematicaplus.message.placement_restored", placement.name(), saved.x(), saved.y(), saved.z());
+                    } else {
+                        Notify.actionBar("litematicaplus.message.placement_created", placement.name());
+                    }
+                    this.minecraft.gui.setScreen(new PlacementEditorScreen(null, placement));
+                });
+            });
+        } catch (RejectedExecutionException exception) {
+            this.placing = false;
+            status(tr("litematicaplus.schematics.unreadable", Notify.describe(exception)));
+            updateButtons();
+        }
     }
 
     @Override
@@ -1005,6 +1081,8 @@ final class SchematicsView extends TabView {
         if (entry == null || entry.directory() || this.exporting) {
             return;
         }
+        boolean includePlacement = InputConstants.isKeyDown(InputConstants.KEY_LSHIFT)
+                || InputConstants.isKeyDown(InputConstants.KEY_RSHIFT);
         this.exporting = true;
         updateButtons();
         status(tr("litematicaplus.schematics.exporting", entry.name()));
@@ -1012,9 +1090,9 @@ final class SchematicsView extends TabView {
             Workers.io().execute(() -> {
                 Component message;
                 try {
-                    Path target = format == SchematicExport.Format.BLUEPRINT && AxiomBridge.installed()
-                            ? SchematicIo.export(entry.path(), format, AxiomBridge.blueprintsDirectory())
-                            : SchematicIo.export(entry.path(), format);
+                    Path directory = format == SchematicExport.Format.BLUEPRINT && AxiomBridge.installed()
+                            ? AxiomBridge.blueprintsDirectory() : entry.path().toAbsolutePath().getParent();
+                    Path target = SchematicIo.export(entry.path(), format, directory, includePlacement);
                     message = tr("litematicaplus.schematics.exported", target.getFileName().toString());
                 } catch (IOException | RuntimeException exception) {
                     LitematicaPlusClient.LOGGER.warn("Could not export schematic {}", entry.path(), exception);

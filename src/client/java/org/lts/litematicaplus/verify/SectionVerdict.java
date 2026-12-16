@@ -1,10 +1,16 @@
 package org.lts.litematicaplus.verify;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import java.util.Arrays;
+import java.util.Map;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import org.lts.litematicaplus.materials.MaterialList;
 import org.lts.litematicaplus.world.GhostSection;
 
 public final class SectionVerdict {
@@ -29,8 +35,11 @@ public final class SectionVerdict {
     private final int[] restateIndices;
     private final int[] restateCounts;
     private final boolean worldKnown;
+    private final int[] creditCells;
+    private final Map<Item, Long> creditedMaterials;
 
-    private SectionVerdict(byte[] categories, int[] counts, int[][] correct, int[][] restate, boolean worldKnown) {
+    private SectionVerdict(byte[] categories, int[] counts, int[][] correct, int[][] restate, boolean worldKnown,
+            MaterialCredits credits) {
         this.categories = categories;
         this.counts = counts;
         this.correctIndices = correct[0];
@@ -38,6 +47,46 @@ public final class SectionVerdict {
         this.restateIndices = restate[0];
         this.restateCounts = restate[1];
         this.worldKnown = worldKnown;
+        this.creditCells = credits == null || credits.cells == null ? NO_INTS : credits.cells.toIntArray();
+        this.creditedMaterials = credits == null || credits.totals == null ? Map.of() : Map.copyOf(credits.totals);
+    }
+
+    /** Triples of cell index, item registry id and units; only convertible mismatches are stored. */
+    private static final class MaterialCredits implements MaterialList.Sink {
+        IntArrayList cells;
+        Reference2LongOpenHashMap<Item> totals;
+        int cell;
+
+        @Override
+        public void add(Item item, int count) {
+            if (count <= 0) {
+                return;
+            }
+            if (this.cells == null) {
+                this.cells = new IntArrayList();
+                this.totals = new Reference2LongOpenHashMap<>();
+            }
+            this.cells.add(this.cell);
+            this.cells.add(BuiltInRegistries.ITEM.getId(item));
+            this.cells.add(count);
+            this.totals.addTo(item, count);
+        }
+    }
+
+    @FunctionalInterface
+    public interface CreditConsumer {
+        void accept(int index, Item item, int count);
+    }
+
+    public Map<Item, Long> creditedMaterials() {
+        return this.creditedMaterials;
+    }
+
+    public void forEachCredit(CreditConsumer consumer) {
+        for (int i = 0; i < this.creditCells.length; i += 3) {
+            consumer.accept(this.creditCells[i], BuiltInRegistries.ITEM.byId(this.creditCells[i + 1]),
+                    this.creditCells[i + 2]);
+        }
     }
 
     private static int[][] sparse(int[] dense) {
@@ -214,9 +263,10 @@ public final class SectionVerdict {
                 }
             }
             byte[] shared = counts[unknown] == 0 ? ALL_NONE : shared(categories, counts);
-            return new SectionVerdict(shared, counts, sparse(NO_INTS), sparse(NO_INTS), false);
+            return new SectionVerdict(shared, counts, sparse(NO_INTS), sparse(NO_INTS), false, null);
         }
         StateComparator comparator = StateComparator.get();
+        MaterialCredits credits = null;
         BlockState lastState = null;
         int lastId = 0;
         for (int i = 0; i < GhostSection.VOLUME; i++) {
@@ -243,8 +293,17 @@ public final class SectionVerdict {
             counts[ordinal]++;
             if (type == MismatchType.CORRECT) {
                 correct[paletteIndex]++;
-            } else if (type == MismatchType.WRONG_STATE) {
-                restate[paletteIndex]++;
+            } else if (type == MismatchType.WRONG_STATE || type == MismatchType.WRONG_BLOCK) {
+                if (type == MismatchType.WRONG_STATE) {
+                    restate[paletteIndex]++;
+                }
+                if (worldState != null && !worldState.isAir()) {
+                    if (credits == null) {
+                        credits = new MaterialCredits();
+                    }
+                    credits.cell = i;
+                    MaterialList.materialCredit(Block.stateById(globalIds[paletteIndex]), worldState, credits);
+                }
             }
         }
         byte[] shared = shared(categories, counts);
@@ -255,7 +314,7 @@ public final class SectionVerdict {
         if (counts[MismatchType.NONE.ordinal()] == inside && MismatchType.NONE.ordinal() == 0) {
             shared = ALL_NONE;
         }
-        return new SectionVerdict(shared, counts, sparse(correct), sparse(restate), true);
+        return new SectionVerdict(shared, counts, sparse(correct), sparse(restate), true, credits);
     }
 
     public byte[] categories() {

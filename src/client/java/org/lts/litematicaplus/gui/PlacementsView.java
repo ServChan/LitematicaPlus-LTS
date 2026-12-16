@@ -87,10 +87,27 @@ final class PlacementsView extends TabView {
                     tr("litematicaplus.overview.browse"), button -> this.screen.switchTab(HubScreen.Tab.SCHEMATICS)));
             return;
         }
-        int listWidth = Math.max(110, this.width * 40 / 100);
+        boolean compactToolbar = this.width < 300;
+        SchematicPlacement selected = manager.selected();
+        if (compactToolbar && this.actionsPage && selected != null && selected.schematic() != null) {
+            this.detailX = this.left;
+            this.detailWidth = this.width;
+            this.knownState = selected.loadState();
+            this.knownLocked = selected.locked();
+            this.knownSchematic = selected.schematic();
+            this.list = null;
+            addActionsPage(selected, this.left);
+            return;
+        }
+        int listWidth = compactToolbar ? Math.max(82, this.width * 42 / 100) : Math.max(110, this.width * 40 / 100);
+        int rowPitch = Theme.CONTROL_HEIGHT + 4;
+        Schematic selectedSchematic = selected == null ? null : selected.schematic();
+        boolean compactActions = compactToolbar && selectedSchematic != null;
+        boolean compactRegions = compactActions && selectedSchematic.regions().size() > 1;
+        int listHeight = this.height - rowPitch * ((compactToolbar ? 1 : 0) + (compactActions ? 1 : 0) + (compactRegions ? 1 : 0));
         this.detailX = this.left + listWidth + Theme.GAP;
         this.detailWidth = this.width - listWidth - Theme.GAP;
-        this.list = add(new ListPanel<SchematicPlacement>(this.left, this.top, listWidth, this.height, Theme.ROW_HEIGHT,
+        this.list = add(new ListPanel<SchematicPlacement>(this.left, this.top, listWidth, listHeight, Theme.ROW_HEIGHT,
                 tr("litematicaplus.tab.placements"), this::renderRow)
                 .describe(SchematicPlacement::name)
                 .onSelect(placement -> {
@@ -102,16 +119,14 @@ final class PlacementsView extends TabView {
                     this.regionPage = null;
                     this.screen.refresh();
                 }));
-        Schematic previewed = manager.selected() == null ? null : manager.selected().schematic();
-        int side = Math.min(listWidth, Math.min(this.height - Theme.ROW_HEIGHT * 3 - 6, this.height * 6 / 10));
+        Schematic previewed = selectedSchematic;
+        int side = Math.min(listWidth, Math.min(listHeight - Theme.ROW_HEIGHT * 3 - 6, listHeight * 6 / 10));
         if (PreviewService.enabled() && previewed != null && side >= 64) {
-            this.list.setHeight(this.height - side - 6);
-            add(new PreviewWidget(this.left, this.top + this.height - side, listWidth, side,
-                    PreviewService.Source.loaded(manager.selected().id().toString(), previewed),
-                    manager.selected().name()));
+            this.list.setHeight(listHeight - side - 6);
+            add(new PreviewWidget(this.left, this.top + listHeight - side, listWidth, side,
+                    PreviewService.Source.loaded(selected.id().toString(), previewed), selected.name()));
         }
         this.list.setItems(placements);
-        SchematicPlacement selected = manager.selected();
         this.list.selectItem(selected);
         this.list.setScroll(this.listScroll);
         this.knownState = selected == null ? null : selected.loadState();
@@ -120,7 +135,7 @@ final class PlacementsView extends TabView {
         if (selected == null) {
             return;
         }
-        Schematic schematic = selected.schematic();
+        Schematic schematic = selectedSchematic;
         boolean hasRegions = schematic != null && schematic.regions().size() > 1;
         int x = this.detailX;
         int bottomY = this.top + this.height - Theme.CONTROL_HEIGHT;
@@ -153,7 +168,8 @@ final class PlacementsView extends TabView {
         int y = this.top;
         EditBox name = field(x, y, this.detailWidth, selected.name(), tr("litematicaplus.placements.name"), 96);
         name.setResponder(value -> manager.rename(selected, value));
-        y += Theme.CONTROL_HEIGHT + 4;
+        int rowGap = compactToolbar ? 2 : 4;
+        y += Theme.CONTROL_HEIGHT + rowGap;
         boolean wide = this.detailWidth >= 264;
         int columns = wide ? 3 : 2;
         int stepperWidth = (this.detailWidth - Theme.GAP * (columns - 1)) / columns;
@@ -197,16 +213,30 @@ final class PlacementsView extends TabView {
                     this.screen.refresh();
                 }));
         mirror.active = !selected.locked();
-        y += Theme.CONTROL_HEIGHT + 4;
+        if (compactToolbar && this.font.width(mirror.getMessage()) + 8 > mirror.getWidth()) {
+            Mirror selectedMirror = selected.mirror();
+            mirror.withDisplayLabel(selectedMirror == Mirror.NONE ? tr("litematicaplus.compact.area.mirror_off")
+                    : tr("litematicaplus.compact.area.mirror_axis", selectedMirror == Mirror.LEFT_RIGHT ? "Z" : "X"));
+        }
+        y += Theme.CONTROL_HEIGHT + rowGap;
         int half = (this.detailWidth - Theme.GAP) / 2;
-        add(FlatButton.toggle(x, y, half, tr("litematicaplus.placements.enabled"), selected::enabled,
+        Component shownLabel = tr("litematicaplus.placements.enabled");
+        Component lockedLabel = tr("litematicaplus.placements.locked");
+        boolean stackToggles = this.font.width(shownLabel) + 32 > half
+                || this.font.width(lockedLabel) + 32 > this.detailWidth - half - Theme.GAP;
+        FlatButton shown = add(FlatButton.toggle(x, y, stackToggles ? this.detailWidth : half, shownLabel, selected::enabled,
                 button -> manager.setEnabled(selected, !selected.enabled())));
-        add(FlatButton.toggle(x + half + Theme.GAP, y, this.detailWidth - half - Theme.GAP,
-                tr("litematicaplus.placements.locked"), selected::locked, button -> {
+        FlatButton locked = add(FlatButton.toggle(stackToggles ? x : x + half + Theme.GAP,
+                stackToggles ? y + Theme.CONTROL_HEIGHT : y, stackToggles ? this.detailWidth : this.detailWidth - half - Theme.GAP,
+                lockedLabel, selected::locked, button -> {
                     manager.setLocked(selected, !selected.locked());
                     this.screen.refresh();
                 }));
-        y += Theme.CONTROL_HEIGHT + 4;
+        if (compactToolbar) {
+            shown.withCompactBadge();
+            locked.withCompactBadge();
+        }
+        y += (stackToggles ? Theme.CONTROL_HEIGHT * 2 : Theme.CONTROL_HEIGHT) + rowGap;
         this.failTop = 0;
         if (selected.loadState() == SchematicPlacement.LoadState.FAILED) {
             this.failTop = y;
@@ -215,7 +245,8 @@ final class PlacementsView extends TabView {
         int secondaryCount = schematic == null ? 0 : (AxiomBridge.available() ? 4 : 3);
         int secondaryNeeded = secondaryCount * (Theme.CONTROL_HEIGHT + 4);
         int regionMin = hasRegions ? Theme.CONTROL_HEIGHT + 4 : 0;
-        boolean inlineSecondary = schematic != null && bottomY - y >= secondaryNeeded + regionMin + Theme.CONTROL_HEIGHT + 4;
+        boolean inlineSecondary = !compactToolbar && schematic != null
+                && bottomY - y >= secondaryNeeded + regionMin + Theme.CONTROL_HEIGHT + 4;
         if (inlineSecondary) {
             add(FlatButton.secondary(x, bottomY - Theme.CONTROL_HEIGHT - 4, this.detailWidth, gridLabel(selected),
                     button -> {
@@ -238,15 +269,27 @@ final class PlacementsView extends TabView {
             bottomY -= Theme.CONTROL_HEIGHT + 4;
             addSaveAsButton(selected, x, bottomY - Theme.CONTROL_HEIGHT - 4);
             bottomY -= Theme.CONTROL_HEIGHT + 4;
-        } else if (schematic != null && bottomY - y >= Theme.CONTROL_HEIGHT + 4) {
-            add(FlatButton.secondary(x, bottomY - Theme.CONTROL_HEIGHT - 4, this.detailWidth,
+        } else if (compactActions) {
+            add(FlatButton.secondary(this.left, bottomY - rowPitch, listWidth,
+                    tr("litematicaplus.placements.more_actions"), button -> {
+                        this.actionsPage = true;
+                        this.screen.refresh();
+                    })).withDisplayLabel(tr("litematicaplus.compact.placements.actions"));
+        } else if (schematic != null && bottomY - y >= rowPitch) {
+            add(FlatButton.secondary(x, bottomY - rowPitch, this.detailWidth,
                     tr("litematicaplus.placements.more_actions"), button -> {
                         this.actionsPage = true;
                         this.screen.refresh();
                     }));
-            bottomY -= Theme.CONTROL_HEIGHT + 4;
+            bottomY -= rowPitch;
         }
-        if (hasRegions) {
+        if (compactRegions) {
+            add(FlatButton.secondary(this.left, bottomY - rowPitch * 2, listWidth,
+                    tr("litematicaplus.placements.regions_button", schematic.regions().size()), button -> {
+                        this.regionsPage = true;
+                        this.screen.refresh();
+                    })).withDisplayLabel(tr("litematicaplus.compact.placements.regions", schematic.regions().size()));
+        } else if (hasRegions) {
             if (bottomY - y - 16 >= INLINE_REGIONS_MIN_HEIGHT) {
                 this.regionsTop = y + 12;
                 addRegions(manager, selected, schematic, x, this.regionsTop, bottomY - this.regionsTop - 4);
@@ -266,11 +309,18 @@ final class PlacementsView extends TabView {
             }
         }
         bottomY = this.top + this.height - Theme.CONTROL_HEIGHT;
-        add(FlatButton.primary(x, bottomY, third, tr("litematicaplus.placements.edit"),
+        int toolbarX = compactToolbar ? this.left : x;
+        int toolbarWidth = compactToolbar ? this.width : this.detailWidth;
+        int actionCell = (toolbarWidth - Theme.GAP * 2) / 3;
+        add(FlatButton.primary(toolbarX, bottomY, actionCell, tr("litematicaplus.placements.edit"),
                 button -> this.minecraft.gui.setScreen(new PlacementEditorScreen(this.screen, selected))));
-        add(FlatButton.secondary(x + third + Theme.GAP, bottomY, third, tr("litematicaplus.placements.reload"),
-                button -> manager.reload(selected)));
-        add(FlatButton.danger(x + (third + Theme.GAP) * 2, bottomY, this.detailWidth - (third + Theme.GAP) * 2,
+        FlatButton reload = add(FlatButton.secondary(toolbarX + actionCell + Theme.GAP, bottomY, actionCell,
+                tr("litematicaplus.placements.reload"), button -> manager.reload(selected)));
+        if (compactToolbar && this.font.width(reload.getMessage()) + 8 > actionCell) {
+            reload.withDisplayLabel(tr("litematicaplus.schematics.refresh"));
+        }
+        add(FlatButton.danger(toolbarX + (actionCell + Theme.GAP) * 2, bottomY,
+                toolbarWidth - (actionCell + Theme.GAP) * 2,
                 tr(this.removeArmed > 0 ? "litematicaplus.placements.remove_confirm" : "litematicaplus.placements.remove"),
                 button -> {
                     if (this.removeArmed > 0) {

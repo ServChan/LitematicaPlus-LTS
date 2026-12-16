@@ -1,6 +1,6 @@
 # Litematica Plus LTS: user guide
 
-Mod version **1.0.5**, Minecraft **26.3**, Fabric. Guide updated **24 October 2026**. Button and option names come from the mod's English translation and the defaults from the code; if you have changed your settings, yours may differ.
+Mod version **1.0.15**, Minecraft **26.3**, Fabric. Installation and build sections updated **16 December 2026**. Button and option names come from the mod's English translation and the defaults from the code; if you have changed your settings, yours may differ.
 
 Русская версия: [USER_GUIDE_RU.md](USER_GUIDE_RU.md).
 
@@ -35,7 +35,7 @@ Mod version **1.0.5**, Minecraft **26.3**, Fabric. Guide updated **24 October 20
 
 ### Build from a schematic in 5 minutes
 
-1. Put `litematica-plus-lts-1.0.5.jar` into your `mods` folder together with Fabric API. Remove Litematica, MaLiLib and EasyPlaceFix: this mod replaces them.
+1. Put `litematica-plus-lts-1.0.15.jar` into your `mods` folder together with Fabric API. Remove Litematica, MaLiLib and EasyPlaceFix: this mod replaces them.
 2. Start the game, join a world and press **H** to open the mod menu.
 3. Open the **Schematics** tab and press **Folder**. Copy a `.litematic`, `.schem`, `.schematic`, `.nbt` or `.bp` file into the folder that opens, then press **Refresh**.
 4. Select the file and press **Place at my position**. The schematic appears as a hologram at your feet and the placement editor opens.
@@ -72,7 +72,7 @@ All other mod keys are unbound by default; bind the ones you need under **Settin
 |---|---|
 | Minecraft | 26.3 (mod metadata: `~26.3`) |
 | Java | 25 or newer |
-| Fabric Loader | 0.19.3 or newer (built with 0.19.5) |
+| Fabric Loader | Tested with 0.19.5. Metadata permits 0.19.3+, but 0.19.3 was not tested separately |
 | Fabric API | 0.161.0+26.3 |
 | Mod Menu | Optional: opens the mod's settings from the mod list |
 | Sodium, Iris, Voxy, VoxyMap, Jade, Stack Calculator, Inventory Profiles Next, Axiom | Optional integrations, see [Add-ons](#add-ons-and-compatibility) |
@@ -82,9 +82,11 @@ The mod is client-only: nothing needs to be installed on the server.
 1. Open the folder of the game profile you play. Modrinth App and other launchers give every profile its own folder, which is not necessarily `.minecraft`.
 2. Install Fabric Loader for 26.3 and Fabric API.
 3. Remove Litematica, MaLiLib and EasyPlaceFix from `mods`: their features are already inside this mod. Keep MaLiLib only if another mod needs it. If Litematica is still there, the mod shows a warning over the title screen at startup with **Open mods folder** and **Continue anyway**, and says so in chat when you join a world: together the two mods catch the same clicks and draw schematics twice.
-4. Put **one** of the two files into `mods`:
-   - `litematica-plus-lts-1.0.5.jar` — the standard edition;
-   - `litematica-plus-lts-1.0.5-printer.jar` — the same mod plus a printer (see [Printer edition](#printer-edition)). Many servers forbid printers, so the standard edition contains no printer code.
+4. Remove all previous Litematica Plus LTS JARs from `mods/` and add **one** file from the list below. All editions share the same mod ID; Fabric may silently select a different JAR if several are present.
+   - `litematica-plus-lts-1.0.15.jar` — Base, standard edition.
+   - `litematica-plus-lts-1.0.15-delta.jar` — Delta, clan hub without printer.
+   - `litematica-plus-lts-1.0.15-printer.jar` — Printer, printer without clan hub.
+   - `litematica-plus-lts-1.0.15-delta-printer.jar` — Delta + Printer, both add-ons.
 5. Start the game and press **H** in a world.
 
 The `schematics/` folder is shared with Litematica: if you used it before, all your schematics are already there.
@@ -92,10 +94,10 @@ The `schematics/` folder is shared with Litematica: if you used it before, all y
 ### Building from source
 
 ```powershell
-.\gradlew.bat clean build
+.\gradlew.bat build
 ```
 
-Output: `build/libs/litematica-plus-lts-1.0.5.jar` and `build/libs/litematica-plus-lts-1.0.5-printer.jar`.
+The four editions listed above are built in `build/libs/`. `.\gradlew.bat verifyReleaseArchives` checks the archives without launching Minecraft.
 
 ## Key ideas
 
@@ -406,7 +408,7 @@ With **Open containers as usual**, a click on a chest, furnace, crafting table o
 
 ## Printer edition
 
-`litematica-plus-lts-1.0.5-printer.jar` is the same mod with the same id plus a printer. The printer places missing schematic blocks around you by itself, without clicking, using the easy place settings: pace, turn for the server, finishing states, breaking wrong blocks, substitutes, layers and bounds.
+`litematica-plus-lts-1.0.15-printer.jar` is the same mod with the same id plus a printer. The printer places missing schematic blocks around you by itself, without clicking, using the easy place settings: pace, turn for the server, finishing states, breaking wrong blocks, substitutes, layers and bounds.
 
 - Turn it on under **Settings → Printer → Printer** or with the "Toggle printer" key (unbound by default).
 - **Printer reach** — 1–6 blocks from your eyes, 4 by default; it never reaches past the game's own reach.
@@ -1075,7 +1077,7 @@ The test runs on the integrated singleplayer server: the mod has not been tried 
 
 ### Printer edition
 
-A separate printer edition is built next to it: `build/libs/litematica-plus-lts-1.0.7-printer.jar` (task `printerJar`). It is the same mod with the same id, so put only one of the two files into `mods/`.
+The printer is available in two editions: `litematica-plus-lts-1.0.15-printer.jar` (no hub) and `litematica-plus-lts-1.0.15-delta-printer.jar` (with the hub). Put only one Litematica Plus LTS JAR in `mods/`.
 
 The printer places missing schematic blocks within 1–6 blocks of the player by itself, without clicking, using the easy place settings: pace, server rotation, finishing states, breaking wrong blocks, substitutes, layers and bounds. Turn it on in Settings → Printer or with the "Toggle printer" key (unbound by default); its settings live in `config/litematicaplus-printer.json`.
 

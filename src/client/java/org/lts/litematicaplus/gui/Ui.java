@@ -29,6 +29,9 @@ public final class Ui {
                 continue;
             }
             widget.setTooltipDelay(HINT_DELAY);
+            if (widget instanceof FlatButton button && button.hasUnavailableHint()) {
+                continue;
+            }
             if (!(widget.getMessage().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents label)) {
                 continue;
             }

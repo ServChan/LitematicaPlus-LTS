@@ -166,6 +166,24 @@ public final class PlacementManager {
     }
 
     public SchematicPlacement createEmbedded(Path file, EmbeddedPlacement saved) {
+        return add(embeddedPlacement(file, saved));
+    }
+
+    /** Register a validated schematic at the UI boundary, never a placeholder on failed input. */
+    public SchematicPlacement createLoaded(Path file, BlockPos origin, EmbeddedPlacement saved, Schematic schematic) {
+        SchematicPlacement placement = saved == null
+                ? new SchematicPlacement(UUID.randomUUID(), uniqueName(SchematicIo.baseName(file)), relativize(file), origin)
+                : embeddedPlacement(file, saved);
+        placement.markReady(schematic);
+        this.placements.add(placement);
+        this.selected = placement.id();
+        GhostEngine.get().sync(this.placements);
+        warnAboutContent(placement, schematic);
+        this.changeListener.run();
+        return placement;
+    }
+
+    private SchematicPlacement embeddedPlacement(Path file, EmbeddedPlacement saved) {
         SchematicPlacement placement = new SchematicPlacement(UUID.randomUUID(), uniqueName(SchematicIo.baseName(file)),
                 relativize(file), new BlockPos(saved.x(), saved.y(), saved.z()));
         placement.setRotation(saved.rotation());
@@ -181,7 +199,7 @@ public final class PlacementManager {
                 placement.replacements().put(from, to);
             }
         }
-        return add(placement);
+        return placement;
     }
 
     public static EmbeddedPlacement embedded(SchematicPlacement placement, boolean workSettings, String dimension,

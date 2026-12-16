@@ -95,6 +95,46 @@ class SchematicTrashTest {
     }
 
     @Test
+    void damagedMainIndexKeepsBackupAndRecoversTheMostRecentFile(@TempDir Path directory) throws IOException {
+        Path schematics = Files.createDirectories(directory.resolve("schematics"));
+        Path root = directory.resolve("trash");
+        SchematicTrash original = new SchematicTrash(root);
+        SchematicTrash.Item first = original.trash(Files.writeString(schematics.resolve("a.litematic"), "a"), 1_000L);
+        SchematicTrash.Item second = original.trash(Files.writeString(schematics.resolve("b.nbt"), "b"), 2_000L);
+        Path backup = root.resolve("index.json.bak");
+        byte[] goodBackup = Files.readAllBytes(backup);
+        Files.writeString(root.resolve("index.json"), "[");
+        SchematicTrash repaired = new SchematicTrash(root);
+        assertEquals(2, repaired.count());
+        assertTrue(Files.isRegularFile(repaired.stored(first)));
+        assertTrue(Files.isRegularFile(repaired.stored(second)));
+        repaired.trash(Files.writeString(schematics.resolve("c.schem"), "c"), 3_000L);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(goodBackup, Files.readAllBytes(backup));
+        SchematicTrash reloaded = new SchematicTrash(root);
+        assertEquals(3, reloaded.count());
+        Path fallback = directory.resolve("recovered");
+        SchematicTrash.Item storedA = reloaded.items().stream().filter(entry -> entry.name.equals("a.litematic")).findFirst().orElseThrow();
+        SchematicTrash.Item storedB = reloaded.items().stream().filter(entry -> entry.name.equals("b.nbt")).findFirst().orElseThrow();
+        assertEquals(schematics.resolve("a.litematic"), reloaded.restore(storedA, fallback));
+        assertEquals(fallback.resolve("b.nbt"), reloaded.restore(storedB, fallback));
+        assertEquals("b", Files.readString(fallback.resolve("b.nbt")));
+    }
+
+    @Test
+    void recoveryLeavesAmbiguousSlotAlone(@TempDir Path directory) throws IOException {
+        Path root = directory.resolve("trash");
+        Path slot = Files.createDirectories(root.resolve("2026-01-02_03-04-05"));
+        Path first = Files.writeString(slot.resolve("a.litematic"), "a");
+        Path second = Files.writeString(slot.resolve("b.litematic"), "b");
+        Files.writeString(root.resolve("index.json"), "[");
+        SchematicTrash trash = new SchematicTrash(root);
+        assertEquals(0, trash.count());
+        assertEquals(0, trash.purgeExpired(Long.MAX_VALUE / 2));
+        assertEquals("a", Files.readString(first));
+        assertEquals("b", Files.readString(second));
+    }
+
+    @Test
     void invalidIndexRowsAndStaleSelectionsAreIgnored(@TempDir Path directory) throws IOException {
         Path root = Files.createDirectories(directory.resolve("trash"));
         Files.writeString(root.resolve("index.json"), """

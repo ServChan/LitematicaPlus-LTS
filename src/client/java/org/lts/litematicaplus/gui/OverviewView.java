@@ -156,12 +156,31 @@ final class OverviewView extends TabView {
 
     private void toggle(int x, int y, int width, String option, Predicate<LitematicaPlusConfig> getter,
             Consumer<LitematicaPlusConfig> flip) {
-        add(FlatButton.toggle(x, y, width, tr("litematicaplus.option." + option),
+        boolean hold = option.equals("easy_place_hold");
+        Component label = tr("litematicaplus.option." + option);
+        FlatButton control = add(FlatButton.toggle(x, y, width, label,
                 () -> getter.test(LitematicaPlusConfig.current()), button -> {
                     LitematicaPlusConfig config = LitematicaPlusConfig.currentCopy();
+                    if (hold && !config.easyPlaceEnabled) {
+                        return;
+                    }
                     flip.accept(config);
                     LitematicaPlusConfig.save(config);
+                    if (option.equals("easy_place")) {
+                        this.screen.refresh();
+                    }
                 }));
+        if (this.font.width(label) + 54 > width) {
+            control.withDisplayLabel(tr("litematicaplus.compact.overview." + option)).withCompactBadge();
+        }
+        if (hold) {
+            if (LitematicaPlusConfig.current().easyPlaceEnabled) {
+                control.withHint(tr("litematicaplus.option.easy_place_hold.tip"));
+            } else {
+                control.active = false;
+                control.withUnavailableBadge(Component.literal("\u2014")).withHint(tr("litematicaplus.option.easy_place_hold.paused"));
+            }
+        }
     }
 
     @Override

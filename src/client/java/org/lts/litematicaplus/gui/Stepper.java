@@ -66,7 +66,8 @@ public final class Stepper extends AbstractWidget {
     }
 
     private int buttonWidth() {
-        return this.buttons ? BUTTON_WIDTH : 0;
+        int labelSpace = this.labelled ? Math.min(12, getWidth() / 4) : 0;
+        return this.buttons ? Math.max(0, Math.min(BUTTON_WIDTH, (getWidth() - labelSpace - 24) / 2)) : 0;
     }
 
     private void change(int direction, boolean fast) {
@@ -119,7 +120,7 @@ public final class Stepper extends AbstractWidget {
         int valueLeft = valueRight - valueWidth();
         if (this.buttons && event.x() >= valueRight) {
             change(1, event);
-        } else if (this.buttons && event.x() >= valueLeft - BUTTON_WIDTH && event.x() < valueLeft) {
+        } else if (this.buttons && event.x() >= valueLeft - buttonWidth() && event.x() < valueLeft) {
             change(-1, event);
         } else if (event.x() >= valueLeft && event.x() < valueRight || !this.buttons) {
             if (!this.editing) {
@@ -143,7 +144,9 @@ public final class Stepper extends AbstractWidget {
         if (!this.buttons) {
             return Math.max(10, getWidth() - (this.labelled ? 14 : 0));
         }
-        return this.labelled ? Math.min(64, Math.max(40, getWidth() / 4)) : getWidth() - BUTTON_WIDTH * 2;
+        int labelSpace = this.labelled ? Math.min(12, getWidth() / 4) : 0;
+        int available = Math.max(0, getWidth() - buttonWidth() * 2 - labelSpace);
+        return this.labelled ? Math.min(available, Math.min(64, Math.max(40, getWidth() / 4))) : available;
     }
 
     @Override
@@ -273,9 +276,10 @@ public final class Stepper extends AbstractWidget {
         int width = getWidth();
         int height = getHeight();
         int valueWidth = valueWidth();
-        int plusX = x + width - buttonWidth();
+        int buttonWidth = buttonWidth();
+        int plusX = x + width - buttonWidth;
         int valueX = plusX - valueWidth;
-        int minusX = valueX - buttonWidth();
+        int minusX = valueX - buttonWidth;
         int textY = y + (height - 8) / 2;
         if (this.labelled) {
             graphics.fill(x, y, minusX, y + height, Theme.MENU_PANEL);
@@ -288,20 +292,20 @@ public final class Stepper extends AbstractWidget {
         boolean over = this.active && mouseY >= y && mouseY < y + height;
         int value = this.getter.getAsInt();
         graphics.fill(valueX, y, plusX, y + height, Theme.TRACK);
-        if (this.buttons) {
+        if (buttonWidth > 0) {
             boolean minusHover = over && mouseX >= minusX && mouseX < valueX;
-            boolean plusHover = over && mouseX >= plusX && mouseX < plusX + BUTTON_WIDTH;
+            boolean plusHover = over && mouseX >= plusX && mouseX < plusX + buttonWidth;
             graphics.fill(minusX, y, valueX, y + height, minusHover ? Theme.MENU_HOVER : Theme.MENU_CONTROL);
-            graphics.fill(plusX, y, plusX + BUTTON_WIDTH, y + height, plusHover ? Theme.MENU_HOVER : Theme.MENU_CONTROL);
+            graphics.fill(plusX, y, plusX + buttonWidth, y + height, plusHover ? Theme.MENU_HOVER : Theme.MENU_CONTROL);
             graphics.fill(valueX, y + 2, valueX + 1, y + height - 2, Theme.DIVIDER);
             graphics.fill(plusX - 1, y + 2, plusX, y + height - 2, Theme.DIVIDER);
-            graphics.centeredText(font, "-", minusX + BUTTON_WIDTH / 2, textY,
+            graphics.centeredText(font, "-", minusX + buttonWidth / 2, textY,
                     this.active && value > this.min ? Theme.TEXT_BRIGHT : Theme.TEXT_DISABLED);
-            graphics.centeredText(font, "+", plusX + BUTTON_WIDTH / 2, textY,
+            graphics.centeredText(font, "+", plusX + buttonWidth / 2, textY,
                     this.active && value < this.max ? Theme.TEXT_BRIGHT : Theme.TEXT_DISABLED);
         }
         boolean valueHover = over && mouseX >= valueX && mouseX < plusX;
-        graphics.outline(minusX, y, buttonWidth() * 2 + valueWidth, height,
+        graphics.outline(minusX, y, buttonWidth * 2 + valueWidth, height,
                 this.editing ? Theme.MENU_ACCENT : valueHover ? Theme.BORDER_STRONG : Theme.MENU_BORDER);
         String shown;
         if (this.editing) {
@@ -310,11 +314,12 @@ public final class Stepper extends AbstractWidget {
         } else {
             shown = this.formatter.apply(value);
         }
-        if (font.width(shown) > valueWidth - 4) {
-            shown = font.plainSubstrByWidth(shown, valueWidth - 4, true);
+        int textWidth = Math.max(0, valueWidth - 4);
+        if (font.width(shown) > textWidth) {
+            shown = font.plainSubstrByWidth(shown, textWidth, true);
         }
         if (this.editing && this.replaceOnType) {
-            int selected = font.width(this.buffer);
+            int selected = Math.min(textWidth, font.width(this.buffer));
             int start = valueX + valueWidth / 2 - font.width(shown) / 2;
             graphics.fill(start - 1, textY - 1, start + selected + 1, textY + 9, Theme.MENU_ACCENT_FILL);
         }

@@ -174,23 +174,29 @@ final class MaterialsView extends TabView {
         this.targetButton.active = canSwitch;
         int searchY = targetY + Theme.CONTROL_HEIGHT + 4;
         int actionWidth = Math.max(80, Math.min(120, this.width / 5));
-        int searchWidth = this.width - (actionWidth + Theme.GAP) * 2;
+        int inlineSearchWidth = this.width - (actionWidth + Theme.GAP) * 2;
         boolean hudRow = this.exporting && MaterialHud.enabled();
+        boolean stacked = inlineSearchWidth < 106;
+        int actionsY = stacked ? searchY + Theme.CONTROL_HEIGHT + 4 : searchY;
+        int exportWidth = stacked && !hudRow ? (this.width - Theme.GAP) / 2 : actionWidth;
         if (!hudRow) {
-            add(hint(FlatButton.secondary(this.left + searchWidth + Theme.GAP, searchY, actionWidth,
+            int rawWidth = stacked ? this.width - exportWidth - Theme.GAP : actionWidth;
+            int rawX = stacked ? this.left : this.left + inlineSearchWidth + Theme.GAP;
+            add(hint(FlatButton.secondary(rawX, actionsY, rawWidth,
                     tr("litematicaplus.raw.open"), button -> this.minecraft.gui.setScreen(new RawMaterialsScreen(this.screen,
                             RawMaterialsScreen.Source.placement(placement)))), "litematicaplus.raw.open.tip"));
         }
-        add(FlatButton.secondary(this.left + this.width - actionWidth, searchY, actionWidth,
+        add(FlatButton.secondary(this.left + this.width - exportWidth, actionsY, exportWidth,
                 tr("litematicaplus.materials.export"), button -> {
                     this.exporting = !this.exporting;
                     this.screen.refresh();
                 }).withState(() -> this.exporting));
         if (hudRow) {
             this.searchBox = null;
-            hudExportRow(searchY, this.width - actionWidth - Theme.GAP);
+            hudExportRow(searchY, stacked ? this.width : this.width - exportWidth - Theme.GAP);
         } else {
-            this.searchBox = field(this.left, searchY, searchWidth, query, tr("litematicaplus.materials.search"), 64).clearable();
+            this.searchBox = field(this.left, searchY, stacked ? this.width : inlineSearchWidth, query,
+                    tr("litematicaplus.materials.search"), 64).clearable();
             this.searchBox.setResponder(value -> {
                 if (!value.equals(query)) {
                     query = value;
@@ -200,8 +206,8 @@ final class MaterialsView extends TabView {
             });
             hint(this.searchBox, "litematicaplus.materials.search_tip");
         }
-        this.headerY = searchY + Theme.CONTROL_HEIGHT + 5;
-        int listTop = searchY + Theme.CONTROL_HEIGHT + 16;
+        this.headerY = actionsY + Theme.CONTROL_HEIGHT + 5;
+        int listTop = actionsY + Theme.CONTROL_HEIGHT + 16;
         this.columnWidth = Math.max(44, Math.min(110, this.width / 5));
         this.showStacks = this.width >= 400;
         int barY = this.top + this.height - Theme.CONTROL_HEIGHT;
@@ -801,8 +807,10 @@ final class MaterialsView extends TabView {
         String haveTitle = header(0, "litematicaplus.materials.column_have") + (sort == MaterialList.Sort.SHORTFALL ? " \u25be" : "");
         String missTitle = header(1, "litematicaplus.materials.column_missing") + (sort == MaterialList.Sort.MISSING ? " \u25be" : "");
         String totalTitle = header(2, "litematicaplus.materials.column_total") + (sort == MaterialList.Sort.TOTAL ? " \u25be" : "");
-        graphics.text(this.font, itemTitle, this.left + 27, headerY,
-                sort == MaterialList.Sort.NAME ? Theme.MENU_ACCENT : Theme.TEXT_DIM, false);
+        int itemX = this.left + 6;
+        int itemLimit = right - this.columnWidth * 3 - 10;
+        Ui.clipped(graphics, this.font, itemTitle, itemX, headerY, itemLimit - itemX - 2,
+                sort == MaterialList.Sort.NAME ? Theme.MENU_ACCENT : Theme.TEXT_DIM);
         Ui.right(graphics, this.font, haveTitle, right, headerY,
                 sort == MaterialList.Sort.SHORTFALL ? Theme.MENU_ACCENT : Theme.TEXT_DIM);
         Ui.right(graphics, this.font, missTitle, right - this.columnWidth, headerY,

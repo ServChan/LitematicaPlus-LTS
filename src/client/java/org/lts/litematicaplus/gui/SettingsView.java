@@ -64,7 +64,10 @@ final class SettingsView extends TabView {
         void build(int x, int y, int width);
     }
 
-    private record Line(Component header, Row row, String search) {
+    private record Line(Component header, Row row, String search, Component wrappedLabel) {
+        Line(Component header, Row row, String search) {
+            this(header, row, search, null);
+        }
     }
 
     private record Placed(Line item, int x, int y, int width, int height) {
@@ -134,8 +137,11 @@ final class SettingsView extends TabView {
             labelWidth = Math.max(labelWidth, this.font.width(tab.label()));
         }
         int listWidth = Math.min(Math.max(68, labelWidth + 20), Math.max(68, this.width * 28 / 100));
+        int preferredSearch = this.font.width(tr("litematicaplus.settings.search")) + 30;
+        boolean stackedSearch = listWidth < preferredSearch;
         String previousQuery = query;
-        this.searchBox = field(this.left, this.top, listWidth, query, tr("litematicaplus.settings.search"), 48).clearable();
+        this.searchBox = field(this.left, this.top, stackedSearch ? this.width : listWidth, query,
+                tr("litematicaplus.settings.search"), 48).clearable();
         if (this.searchCursor >= 0) {
             this.searchBox.setCursorPosition(Math.min(this.searchCursor, query.length()));
             this.searchBox.setHighlightPos(this.searchBox.getCursorPosition());
@@ -174,7 +180,7 @@ final class SettingsView extends TabView {
         this.optionsX = this.left + listWidth + 10;
         this.optionsWidth = this.left + this.width - this.optionsX;
         int bottomY = this.top + this.height - Theme.CONTROL_HEIGHT;
-        this.viewportTop = this.top;
+        this.viewportTop = stackedSearch ? listTop : this.top;
         this.viewportBottom = bottomY - 6;
         int viewportHeight = Math.max(Theme.CONTROL_HEIGHT, this.viewportBottom - this.viewportTop);
         List<Line> lines = rows();
@@ -228,17 +234,19 @@ final class SettingsView extends TabView {
         this.screen.refresh();
     }
 
-    private static List<Placed> layout(List<Line> items, int x, int width) {
+    private List<Placed> layout(List<Line> items, int x, int width) {
         int columns = width >= 380 ? 2 : 1;
         int columnWidth = (width - Theme.GAP * (columns - 1)) / columns;
         List<Placed> placed = new ArrayList<>();
         int y = 0;
         int column = 0;
+        int rowHeight = 0;
         for (Line item : items) {
             if (item.header() != null) {
                 if (column > 0) {
                     column = 0;
-                    y += ROW_PITCH;
+                    y += rowHeight + 4;
+                    rowHeight = 0;
                 }
                 if (y > 0) {
                     y += 4;
@@ -249,10 +257,14 @@ final class SettingsView extends TabView {
             }
             int colX = x + column * (columnWidth + Theme.GAP);
             int colW = column == columns - 1 ? x + width - colX : columnWidth;
-            placed.add(new Placed(item, colX, y, colW, Theme.CONTROL_HEIGHT));
+            int height = item.wrappedLabel() != null
+                    ? FlatButton.wrappedToggleHeight(this.font, item.wrappedLabel(), colW) : Theme.CONTROL_HEIGHT;
+            placed.add(new Placed(item, colX, y, colW, height));
+            rowHeight = Math.max(rowHeight, height);
             if (++column == columns) {
                 column = 0;
-                y += ROW_PITCH;
+                y += rowHeight + 4;
+                rowHeight = 0;
             }
         }
         return placed;
@@ -313,6 +325,10 @@ final class SettingsView extends TabView {
         return new Line(null, row, searchText(key));
     }
 
+    private static Line wrappedToggleRow(String key, Row row) {
+        return new Line(null, row, searchText(key), tr("litematicaplus.option." + key));
+    }
+
     private static Line row(Component label, Row row) {
         return new Line(null, row, label.getString());
     }
@@ -329,8 +345,8 @@ final class SettingsView extends TabView {
     }
 
     static boolean matches(String haystack, String needle) {
-        String lower = haystack.toLowerCase(Locale.ROOT);
-        for (String word : needle.toLowerCase(Locale.ROOT).trim().split("\\s+")) {
+        String lower = searchFold(haystack);
+        for (String word : searchFold(needle).trim().split("\\s+")) {
             if (!word.isEmpty() && !lower.contains(word)) {
                 return false;
             }
@@ -338,13 +354,32 @@ final class SettingsView extends TabView {
         return true;
     }
 
+    private static String searchFold(String text) {
+        return java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC)
+                .toLowerCase(Locale.ROOT).replace('\u0451', '\u0435');
+    }
+
     private Line toggle(String key, Function<LitematicaPlusConfig, Boolean> getter,
             BiConsumer<LitematicaPlusConfig, Boolean> setter) {
-        return row(key, (x, y, width) -> describe(add(FlatButton.toggle(x, y, width, tr("litematicaplus.option." + key),
-                () -> getter.apply(this.working), button -> {
-                    setter.accept(this.working, !getter.apply(this.working));
-                    changed();
-                })), key));
+        return wrappedToggleRow(key, (x, y, width) -> {
+            boolean hold = key.equals("easy_place_hold");
+            FlatButton control = add(FlatButton.wrappedToggle(x, y, width, tr("litematicaplus.option." + key),
+                    () -> getter.apply(this.working), button -> {
+                        if (hold && !this.working.easyPlaceEnabled) {
+                            return;
+                        }
+                        setter.accept(this.working, !getter.apply(this.working));
+                        changed();
+                        if (key.equals("easy_place")) {
+                            this.screen.refresh();
+                        }
+                    }));
+            describe(control, key);
+            if (hold && !this.working.easyPlaceEnabled) {
+                control.active = false;
+                control.withUnavailableBadge(Component.literal("\u2014")).withHint(tr("litematicaplus.option.easy_place_hold.paused"));
+            }
+        });
     }
 
     private List<Line> rows() {

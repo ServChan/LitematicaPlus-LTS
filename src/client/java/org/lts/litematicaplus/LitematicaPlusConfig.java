@@ -71,6 +71,7 @@ public final class LitematicaPlusConfig {
     }
 
     public int configVersion = CURRENT_CONFIG_VERSION;
+    public boolean entryHintSeen = false;
     public boolean renderEnabled = true;
     public boolean renderGhostBlocks = true;
     public boolean renderOverlay = true;

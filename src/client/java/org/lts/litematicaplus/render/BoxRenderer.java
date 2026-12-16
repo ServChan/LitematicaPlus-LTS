@@ -59,6 +59,9 @@ public final class BoxRenderer {
     private static final DynamicMesh XRAY_LINE_MESH = new DynamicMesh("LitematicaPlus focus lines", 24);
     private static final DynamicMesh XRAY_FILL_MESH = new DynamicMesh("LitematicaPlus focus fills", 16);
     private static BlockPos focus;
+    private static java.util.UUID focusPlacement;
+    private static PlacementLayout focusLayout;
+    private static java.lang.ref.WeakReference<net.minecraft.client.multiplayer.ClientLevel> focusWorld;
     private static int focusColor = 0xFFFFFFFF;
     private static Map<SchematicPlacement, RegionCache> regionCache = new IdentityHashMap<>();
     private static Map<SchematicPlacement, RegionCache> nextRegionCache = new IdentityHashMap<>();
@@ -83,9 +86,33 @@ public final class BoxRenderer {
         return cached.boxes();
     }
 
-    public static void setFocus(BlockPos pos, int color) {
-        focus = pos == null ? null : pos.immutable();
+    public static void setFocus(SchematicPlacement placement, BlockPos pos, int color) {
+        var world = Minecraft.getInstance().level;
+        if (placement == null || pos == null || world == null) {
+            focus = null;
+            focusPlacement = null;
+            focusLayout = null;
+            focusWorld = null;
+            return;
+        }
+        focus = pos.immutable();
+        focusPlacement = placement.id();
+        focusLayout = placement.layout();
+        focusWorld = new java.lang.ref.WeakReference<>(world);
         focusColor = color;
+    }
+
+    private static boolean currentFocus(Minecraft minecraft) {
+        if (focus == null) {
+            return false;
+        }
+        PlacementRuntime runtime = GhostEngine.get().runtime(focusPlacement);
+        if (!focusWorld.refersTo(minecraft.level) || runtime == null || !runtime.placement().enabled()
+                || !focusLayout.equals(runtime.placement().layout())) {
+            setFocus(null, null, 0);
+            return false;
+        }
+        return GhostEngine.get().layer().contains(focus.getX(), focus.getY(), focus.getZ());
     }
 
     static boolean prepare(Minecraft minecraft, Vec3 camera) {
@@ -95,7 +122,7 @@ public final class BoxRenderer {
         XRAY_FILLS.reset();
         LitematicaPlusConfig config = LitematicaPlusConfig.current();
         boolean visible = !minecraft.gui.hud.isHidden();
-        if (visible && minecraft.player != null && focus != null) {
+        if (minecraft.player != null && currentFocus(minecraft) && visible) {
             double pad = 0.04;
             box(XRAY_LINES, XRAY_FILLS, camera, focus.getX() - pad, focus.getY() - pad, focus.getZ() - pad,
                     focus.getX() + 1 + pad, focus.getY() + 1 + pad, focus.getZ() + 1 + pad, focusColor, 4.0F,
@@ -137,7 +164,9 @@ public final class BoxRenderer {
             int color = MismatchType.WRONG_DATA.color();
             for (BlockDataCheck.Problem problem : BlockDataCheck.visible()) {
                 BlockPos pos = problem.pos();
-                if (near(camera, pos.getX(), pos.getY(), pos.getZ(), pos.getX(), pos.getY(), pos.getZ())) {
+                if (GhostEngine.get().layer().contains(pos.getX(), pos.getY(), pos.getZ())
+                        && minecraft.level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4)
+                        && near(camera, pos.getX(), pos.getY(), pos.getZ(), pos.getX(), pos.getY(), pos.getZ())) {
                     box(LINES, FILLS, camera, pos.getX() - 0.02, pos.getY() - 0.02, pos.getZ() - 0.02, pos.getX() + 1.02,
                             pos.getY() + 1.02, pos.getZ() + 1.02, color, 2.5F, color & 0x38FFFFFF);
                 }

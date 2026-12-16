@@ -137,7 +137,7 @@ class EmbeddedPlacementTest {
     void spongeFilesCarryPlacement(@TempDir Path directory) throws IOException {
         Path source = directory.resolve("source.litematic");
         SchematicIo.write(source, sample(full()));
-        Path sponge = SchematicIo.export(source, SchematicExport.Format.SPONGE);
+        Path sponge = SchematicIo.export(source, SchematicExport.Format.SPONGE, directory, true);
         EmbeddedPlacement merged = full().mergedFrom(0, 0, 0);
         assertEquals(full().x(), merged.x());
         assertEquals(full().grid(), merged.grid());
@@ -161,7 +161,7 @@ class EmbeddedPlacementTest {
                 PlacementGrid.NONE, Map.of(), 1, 1, 1);
         Path source = directory.resolve("offset.litematic");
         SchematicIo.write(source, new Schematic(metadata, Map.of("Offset", region.build())));
-        Path sponge = SchematicIo.export(source, SchematicExport.Format.SPONGE);
+        Path sponge = SchematicIo.export(source, SchematicExport.Format.SPONGE, directory, true);
         Schematic exported = SchematicIo.read(sponge);
         EmbeddedPlacement moved = exported.metadata().placement;
         assertEquals(0, exported.minX());
@@ -185,7 +185,7 @@ class EmbeddedPlacementTest {
         EmbeddedPlacement merged = full().mergedFrom(0, 0, 0);
         for (SchematicExport.Format format : new SchematicExport.Format[] {SchematicExport.Format.STRUCTURE,
                 SchematicExport.Format.BLUEPRINT}) {
-            Path exported = SchematicIo.export(source, format);
+            Path exported = SchematicIo.export(source, format, directory, true);
             assertEquals(merged, SchematicIo.readMetadata(exported).placement, format.name());
             assertEquals(merged, SchematicIo.read(exported).metadata().placement, format.name());
         }
@@ -201,7 +201,7 @@ class EmbeddedPlacementTest {
         metadata.placement = EmbeddedPlacement.at(10, 64, 10, Rotation.CLOCKWISE_90, Mirror.NONE, "", "");
         Path source = directory.resolve("cropped.litematic");
         SchematicIo.write(source, new Schematic(metadata, Map.of("Main", region.build())));
-        Path blueprint = SchematicIo.export(source, SchematicExport.Format.BLUEPRINT);
+        Path blueprint = SchematicIo.export(source, SchematicExport.Format.BLUEPRINT, directory, true);
         Schematic exported = SchematicIo.read(blueprint);
         assertEquals(2, exported.maxX() - exported.minX() + 1);
         EmbeddedPlacement moved = exported.metadata().placement;
@@ -211,6 +211,20 @@ class EmbeddedPlacementTest {
             assertEquals(before.worldX(localX, 0), after.worldX(localX - 1, 0));
             assertEquals(before.worldZ(localX, 0), after.worldZ(localX - 1, 0));
         }
+    }
+
+    @Test
+    void everyDefaultExportOmitsTheSavedPoseButSourceDoesNotChange(@TempDir Path directory) throws IOException {
+        Path source = directory.resolve("private-source.litematic");
+        SchematicIo.write(source, sample(full()));
+        byte[] sourceBytes = java.nio.file.Files.readAllBytes(source);
+        for (SchematicExport.Format format : SchematicExport.Format.values()) {
+            Path localExport = SchematicIo.export(source, format);
+            assertNull(SchematicIo.readMetadata(localExport).placement, format.name());
+            assertNull(SchematicIo.read(localExport).metadata().placement, format.name());
+        }
+        assertArrayEquals(sourceBytes, java.nio.file.Files.readAllBytes(source));
+        assertEquals(full(), SchematicIo.read(source).metadata().placement);
     }
 
     @Test

@@ -3,8 +3,12 @@ package org.lts.litematicaplus.engine;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Reference2LongMaps;
+import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import net.minecraft.world.item.Item;
 import org.lts.litematicaplus.placement.SchematicPlacement;
 import org.lts.litematicaplus.verify.MismatchType;
 import org.lts.litematicaplus.verify.SectionVerdict;
@@ -15,6 +19,7 @@ public final class PlacementRuntime {
     private final SchematicPlacement placement;
     final Long2ObjectOpenHashMap<SectionSlot> slots = new Long2ObjectOpenHashMap<>();
     final LongOpenHashSet dirty = new LongOpenHashSet();
+    final LongOpenHashSet unavailableMeshes = new LongOpenHashSet();
     final ArrayList<SectionSlot> drawable = new ArrayList<>();
     final LongArrayFIFOQueue urgent = new LongArrayFIFOQueue();
     final LongOpenHashSet urgentKeys = new LongOpenHashSet();
@@ -33,6 +38,7 @@ public final class PlacementRuntime {
     boolean[] hiddenByPalette = new boolean[0];
     boolean anyHidden;
     int generation;
+    long verificationRevision;
     volatile int buildToken;
     boolean building;
     int verifiedSections;
@@ -45,6 +51,10 @@ public final class PlacementRuntime {
     long[] scopedCorrect = new long[0];
     long[] scopedRestate = new long[0];
     long scopedBlocks;
+    private final Reference2LongOpenHashMap<Item> materialCredits = new Reference2LongOpenHashMap<>();
+    private final Reference2LongOpenHashMap<Item> scopedCredits = new Reference2LongOpenHashMap<>();
+    private final Map<Item, Long> readOnlyCredits = Reference2LongMaps.unmodifiable(this.materialCredits);
+    private final Map<Item, Long> readOnlyScopedCredits = Reference2LongMaps.unmodifiable(this.scopedCredits);
 
     PlacementRuntime(SchematicPlacement placement) {
         this.placement = placement;
@@ -110,6 +120,10 @@ public final class PlacementRuntime {
         return this.dirty.size();
     }
 
+    public long verificationRevision() {
+        return this.verificationRevision;
+    }
+
     public int verifiedSections() {
         return this.verifiedSections;
     }
@@ -163,6 +177,22 @@ public final class PlacementRuntime {
         return scoped() ? this.scopedRestate : this.restateByPalette;
     }
 
+    /** Material units already present in cells which still need a fix; excludes correct cells. */
+    public Map<Item, Long> creditedMaterials() {
+        return scoped() ? this.readOnlyScopedCredits : this.readOnlyCredits;
+    }
+
+    private static void addCredits(Reference2LongOpenHashMap<Item> totals, Map<Item, Long> change, int sign) {
+        change.forEach((item, count) -> {
+            long next = totals.getLong(item) + sign * count;
+            if (next == 0L) {
+                totals.removeLong(item);
+            } else {
+                totals.put(item, next);
+            }
+        });
+    }
+
     public double progress() {
         long total = totalBlocks();
         if (total <= 0L) {
@@ -180,6 +210,7 @@ public final class PlacementRuntime {
     }
 
     private void apply(SectionVerdict verdict, int sign) {
+        addCredits(this.materialCredits, verdict.creditedMaterials(), sign);
         int[] values = verdict.counts();
         for (int i = 0; i < values.length; i++) {
             this.counts[i] += (long) sign * values[i];
@@ -211,6 +242,7 @@ public final class PlacementRuntime {
         for (int i = 0; i < tally.counts.length; i++) {
             this.scopedCounts[i] += (long) sign * tally.counts[i];
         }
+        addCredits(this.scopedCredits, tally.creditedMaterials, sign);
         this.scopedBlocks += (long) sign * tally.blocks;
         for (int i = 0; i < tally.paletteIndices.length; i++) {
             int index = tally.paletteIndices[i];
@@ -229,6 +261,7 @@ public final class PlacementRuntime {
         this.scopedCorrect = new long[size];
         this.scopedRestate = new long[size];
         this.scopedBlocks = 0L;
+        this.scopedCredits.clear();
         this.scopeGeneration++;
         this.scopeReady = true;
         for (SectionSlot slot : this.slots.values()) {
@@ -237,6 +270,7 @@ public final class PlacementRuntime {
     }
 
     void resetTotals(int paletteSize) {
+        this.materialCredits.clear();
         java.util.Arrays.fill(this.counts, 0L);
         this.correctByPalette = new long[paletteSize];
         this.restateByPalette = new long[paletteSize];

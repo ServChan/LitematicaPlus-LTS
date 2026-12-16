@@ -2,6 +2,7 @@ package org.lts.litematicaplus.tool;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.PlayerInfo;
@@ -43,7 +44,6 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.lts.litematicaplus.LitematicaPlusConfig;
-import org.lts.litematicaplus.engine.GhostEngine;
 import org.lts.litematicaplus.materials.MaterialList;
 import org.lts.litematicaplus.util.Notify;
 
@@ -74,8 +74,15 @@ public final class FollowUps {
     private static final Map<BlockPos, Chain> ACTIVE = new HashMap<>();
 
     private static final class Chain {
+        private final BlockState target;
+        private final BooleanSupplier permitted;
         private BlockState awaiting;
         private long deadlineTick;
+
+        private Chain(BlockState target, BooleanSupplier permitted) {
+            this.target = target;
+            this.permitted = permitted;
+        }
     }
 
     private FollowUps() {
@@ -235,73 +242,77 @@ public final class FollowUps {
         return ACTIVE.containsKey(pos);
     }
 
-    public static void schedule(Minecraft minecraft, BlockPos pos) {
+    static void schedule(Minecraft minecraft, BlockPos pos, BlockState target, BooleanSupplier permitted) {
         BlockPos key = pos.immutable();
         if (ACTIVE.containsKey(key) || ACTIVE.size() >= MAX_ACTIVE) {
             return;
         }
-        ACTIVE.put(key, new Chain());
-        if (!TickQueue.after(STEP_TICKS, () -> step(minecraft, key, MAX_STEPS))) {
-            ACTIVE.remove(key);
+        Chain chain = new Chain(target, permitted);
+        ACTIVE.put(key, chain);
+        if (!TickQueue.after(STEP_TICKS, () -> step(minecraft, key, chain, MAX_STEPS))) {
+            ACTIVE.remove(key, chain);
         }
     }
 
-    public static boolean start(Minecraft minecraft, BlockPos pos) {
+    static boolean start(Minecraft minecraft, BlockPos pos, BlockState target, BooleanSupplier permitted) {
         BlockPos key = pos.immutable();
         if (ACTIVE.containsKey(key) || ACTIVE.size() >= MAX_ACTIVE) {
             return false;
         }
-        ACTIVE.put(key, new Chain());
-        step(minecraft, key, MAX_STEPS);
+        Chain chain = new Chain(target, permitted);
+        ACTIVE.put(key, chain);
+        step(minecraft, key, chain, MAX_STEPS);
         return true;
     }
 
-    private static void step(Minecraft minecraft, BlockPos pos, int budget) {
-        Chain chain = ACTIVE.get(pos);
-        ClientLevel level = minecraft.level;
-        LocalPlayer player = minecraft.player;
-        if (chain == null || level == null || player == null || budget <= 0
-                || !LitematicaPlusConfig.current().easyPlaceFinishStates || !LitematicaPlusConfig.current().renderEnabled) {
-            ACTIVE.remove(pos);
+    private static void step(Minecraft minecraft, BlockPos pos, Chain chain, int budget) {
+        if (ACTIVE.get(pos) != chain) {
             return;
         }
-        BlockState target = GhostEngine.get().schematicStateAt(pos.getX(), pos.getY(), pos.getZ());
+        ClientLevel level = minecraft.level;
+        LocalPlayer player = minecraft.player;
+        if (level == null || player == null || budget <= 0 || !chain.permitted.getAsBoolean()
+                || !LitematicaPlusConfig.current().easyPlaceFinishStates || !LitematicaPlusConfig.current().renderEnabled) {
+            ACTIVE.remove(pos, chain);
+            return;
+        }
+        BlockState target = chain.target;
         BlockState world = level.getBlockState(pos);
-        Action action = target == null || target.isAir() ? Action.NONE : next(level, pos, target, world);
+        Action action = next(level, pos, target, world);
         if (action.kind() == Kind.NONE) {
-            ACTIVE.remove(pos);
+            ACTIVE.remove(pos, chain);
             return;
         }
         if (action.kind() == Kind.TUNE) {
-            ACTIVE.remove(pos);
+            ACTIVE.remove(pos, chain);
             NoteTuner.tune(minecraft, pos, target.getValue(BlockStateProperties.NOTE));
             return;
         }
         if (chain.awaiting == world && TickQueue.now() < chain.deadlineTick) {
-            if (!TickQueue.after(1, () -> step(minecraft, pos, budget))) {
-                ACTIVE.remove(pos);
+            if (!TickQueue.after(1, () -> step(minecraft, pos, chain, budget))) {
+                ACTIVE.remove(pos, chain);
             }
             return;
         }
         boolean sneakBlocked = player.isSecondaryUseActive() && (action.kind() == Kind.INTERACT
                 || action.kind() == Kind.EMPTY_HAND
-                || action.kind() == Kind.USE_ITEM && action.item() != net.minecraft.world.item.Items.ENDER_EYE);
+                || action.kind() == Kind.USE_ITEM && action.item() != Items.ENDER_EYE);
         if (!TickQueue.worldReady(minecraft) || sneakBlocked || BreakAssist.busy(minecraft) || EasyPlace.cooling()) {
             int remaining = TickQueue.worldReady(minecraft) && !sneakBlocked ? budget : budget - 1;
-            if (!TickQueue.after(STEP_TICKS, () -> step(minecraft, pos, remaining))) {
-                ACTIVE.remove(pos);
+            if (!TickQueue.after(STEP_TICKS, () -> step(minecraft, pos, chain, remaining))) {
+                ACTIVE.remove(pos, chain);
             }
             return;
         }
-        if (!player.isWithinBlockInteractionRange(pos, 1.0) || !perform(minecraft, pos, action)) {
-            ACTIVE.remove(pos);
+        if (!player.isWithinBlockInteractionRange(pos, 0.0) || !perform(minecraft, pos, action)) {
+            ACTIVE.remove(pos, chain);
             return;
         }
         chain.awaiting = world;
         chain.deadlineTick = TickQueue.now() + ACK_TICKS + latencyTicks(minecraft) * 2L;
         EasyPlace.markPlacement(minecraft, pos);
-        if (!TickQueue.after(STEP_TICKS, () -> step(minecraft, pos, budget - 1))) {
-            ACTIVE.remove(pos);
+        if (!TickQueue.after(STEP_TICKS, () -> step(minecraft, pos, chain, budget - 1))) {
+            ACTIVE.remove(pos, chain);
         }
     }
 

@@ -80,9 +80,10 @@ public final class SchematicExport {
         int[] spongeIds = new int[merged.palette().length];
         Object2IntLinkedOpenHashMap<String> palette = new Object2IntLinkedOpenHashMap<>();
         palette.put("minecraft:air", 0);
+        palette.put("minecraft:structure_void", 1);
         for (int i = 0; i < merged.palette().length; i++) {
             BlockState state = merged.palette()[i];
-            String key = state.is(Blocks.STRUCTURE_VOID) ? "minecraft:air" : BlockStateNbt.format(state);
+            String key = BlockStateNbt.format(state);
             int id = palette.getOrDefault(key, -1);
             if (id < 0) {
                 id = palette.size();
@@ -92,7 +93,7 @@ public final class SchematicExport {
         }
         ByteArrayOutputStream data = new ByteArrayOutputStream(merged.cells().length);
         for (int cell : merged.cells()) {
-            int value = cell == OUTSIDE ? 0 : spongeIds[cell];
+            int value = cell == OUTSIDE ? palette.getInt("minecraft:structure_void") : spongeIds[cell];
             while ((value & ~0x7F) != 0) {
                 data.write(value & 0x7F | 0x80);
                 value >>>= 7;

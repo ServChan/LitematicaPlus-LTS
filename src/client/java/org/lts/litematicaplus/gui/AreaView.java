@@ -1,6 +1,10 @@
 package org.lts.litematicaplus.gui;
 
+import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Objects;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -41,6 +45,7 @@ final class AreaView extends TabView {
     private Component status = Component.empty();
     private int statusColor = Theme.TEXT_DIM;
     private boolean overwriteArmed;
+    private BasicFileAttributes overwriteStamp;
     private boolean saving;
     private int detailX;
     private int detailWidth;
@@ -72,7 +77,7 @@ final class AreaView extends TabView {
                 for (int chunkX = box.minX() >> 4; chunkX <= box.maxX() >> 4 && seen.size() < 65536; chunkX++) {
                     if (seen.add(net.minecraft.world.level.ChunkPos.pack(chunkX, chunkZ))) {
                         this.totalChunks++;
-                        if (!this.minecraft.level.hasChunk(chunkX, chunkZ)) {
+                        if (!this.minecraft.level.getChunkSource().hasChunk(chunkX, chunkZ)) {
                             this.missingChunks++;
                         }
                     }
@@ -99,7 +104,11 @@ final class AreaView extends TabView {
         this.detailX = this.left + listWidth + Theme.GAP;
         this.detailWidth = this.width - listWidth - Theme.GAP;
         int buttonsY = this.top + this.height - Theme.CONTROL_HEIGHT;
-        this.list = add(new ListPanel<AreaBox>(this.left, this.top, listWidth, this.height - Theme.CONTROL_HEIGHT - 4,
+        int boxesActionWidth = this.font.width(tr("litematicaplus.area.add_box"))
+                + this.font.width(tr("litematicaplus.area.remove_box")) + Theme.GAP + 20;
+        boolean stackBoxActions = listWidth < boxesActionWidth;
+        int addBoxY = stackBoxActions ? buttonsY - Theme.CONTROL_HEIGHT - 4 : buttonsY;
+        this.list = add(new ListPanel<AreaBox>(this.left, this.top, listWidth, addBoxY - this.top - 4,
                 Theme.ROW_HEIGHT, tr("litematicaplus.tab.area"), this::renderRow)
                 .describe(AreaBox::name)
                 .onSelect(box -> {
@@ -110,11 +119,13 @@ final class AreaView extends TabView {
         this.list.setItems(new ArrayList<>(selection.boxes()));
         this.list.select(selection.boxes().isEmpty() ? -1 : selection.selectedIndex());
         int half = (listWidth - Theme.GAP) / 2;
-        add(FlatButton.secondary(this.left, buttonsY, half, tr("litematicaplus.area.add_box"), button -> {
+        add(FlatButton.secondary(this.left, addBoxY, stackBoxActions ? listWidth : half,
+                tr("litematicaplus.area.add_box"), button -> {
             selection.addBox();
             this.screen.refresh();
         }));
-        FlatButton remove = add(FlatButton.danger(this.left + half + Theme.GAP, buttonsY, listWidth - half - Theme.GAP,
+        int removeX = stackBoxActions ? this.left : this.left + half + Theme.GAP;
+        FlatButton remove = add(FlatButton.danger(removeX, buttonsY, this.left + listWidth - removeX,
                 tr("litematicaplus.area.remove_box"), button -> {
                     selection.removeSelected();
                     this.screen.refresh();
@@ -155,15 +166,23 @@ final class AreaView extends TabView {
         }
         int saveWidth = Math.min(110, Math.max(this.detailWidth / 3,
                 Math.min(this.detailWidth - 54, this.font.width(tr("litematicaplus.area.save")) + 16)));
-        int trimWidth = Math.min(110, this.detailWidth / 3);
-        EditBox file = field(x, this.saveTop + 11, this.detailWidth - trimWidth - Theme.GAP, fileName,
-                tr("litematicaplus.area.file_name"), 80);
-        FlatButton trim = add(FlatButton.toggle(x + this.detailWidth - trimWidth, this.saveTop + 11, trimWidth,
-                tr("litematicaplus.area.trim"), () -> LitematicaPlusConfig.current().trimOnSave, button -> {
+        boolean stackSave = this.detailWidth < 200;
+        int trimWidth = stackSave ? this.detailWidth - saveWidth - Theme.GAP : Math.min(110, this.detailWidth / 3);
+        int trimX = stackSave ? x : x + this.detailWidth - trimWidth;
+        int trimY = stackSave ? buttonsY : this.saveTop + 11;
+        EditBox file = field(x, this.saveTop + 11, stackSave ? this.detailWidth : this.detailWidth - trimWidth - Theme.GAP,
+                fileName, tr("litematicaplus.area.file_name"), 80);
+        FlatButton trim = add(FlatButton.toggle(trimX, trimY, trimWidth, tr("litematicaplus.area.trim"), () -> LitematicaPlusConfig.current().trimOnSave, button -> {
                     LitematicaPlusConfig config = LitematicaPlusConfig.currentCopy();
                     config.trimOnSave = !config.trimOnSave;
                     LitematicaPlusConfig.save(config);
                 }));
+        if (stackSave) {
+            trim.withCompactBadge();
+            if (this.font.width(trim.getMessage()) + 28 > trimWidth) {
+                trim.withDisplayLabel(tr("litematicaplus.compact.area.trim"));
+            }
+        }
         trim.withHint(tr("litematicaplus.area.trim.tip"));
         file.setResponder(value -> {
             fileName = value;
@@ -180,8 +199,11 @@ final class AreaView extends TabView {
         if (embedPlacement && !placeEdited) {
             fillPlacementFromSelection();
         }
-        int turnWidth = Math.min(Math.max(48, this.detailWidth / 4), (this.detailWidth - 2 * Theme.GAP) / 3);
-        int toggleWidth = this.detailWidth - (turnWidth + Theme.GAP) * 2;
+        boolean compact = this.detailWidth < 204;
+        int turnWidth = compact ? Math.min(26, this.detailWidth / 5)
+                : Math.min(Math.max(48, this.detailWidth / 4), (this.detailWidth - 2 * Theme.GAP) / 3);
+        int mirrorWidth = compact ? Math.min(51, this.detailWidth * 36 / 100) : turnWidth;
+        int toggleWidth = this.detailWidth - turnWidth - mirrorWidth - 2 * Theme.GAP;
         int cell = (this.detailWidth - Theme.GAP * 2) / 3;
         FlatButton toggle = add(FlatButton.toggle(x, y, toggleWidth, tr("litematicaplus.area.place_embed"),
                 () -> embedPlacement, button -> {
@@ -192,7 +214,10 @@ final class AreaView extends TabView {
                     }
                     this.screen.refresh();
                 }));
-        toggle.setTooltip(Tooltip.create(tr("litematicaplus.area.place_embed.tip")));
+        if (compact) {
+            toggle.withDisplayLabel(tr("litematicaplus.compact.area.place_embed")).withCompactBadge();
+        }
+        toggle.withHint(tr("litematicaplus.area.place_embed.tip"));
         int fieldY = y + Theme.CONTROL_HEIGHT + 2;
         for (int axis = 0; axis < 3; axis++) {
             int index = axis;
@@ -219,6 +244,15 @@ final class AreaView extends TabView {
                     this.screen.refresh();
                 }));
         rotate.active = embedPlacement;
+        if (compact) {
+            int degrees = switch (placeRotation) {
+                case NONE -> 0;
+                case CLOCKWISE_90 -> 90;
+                case CLOCKWISE_180 -> 180;
+                case COUNTERCLOCKWISE_90 -> 270;
+            };
+            rotate.withDisplayLabel(Component.literal(degrees + "\u00b0"));
+        }
         int mirrorX = turnX + turnWidth + Theme.GAP;
         FlatButton mirror = add(FlatButton.secondary(mirrorX, y, x + this.detailWidth - mirrorX,
                 tr("litematicaplus.mirror." + placeMirror.name().toLowerCase(Locale.ROOT)), button -> {
@@ -227,6 +261,10 @@ final class AreaView extends TabView {
                     this.screen.refresh();
                 }));
         mirror.active = embedPlacement;
+        if (compact) {
+            mirror.withDisplayLabel(placeMirror == Mirror.NONE ? tr("litematicaplus.compact.area.mirror_off")
+                    : tr("litematicaplus.compact.area.mirror_axis", placeMirror == Mirror.LEFT_RIGHT ? "Z" : "X"));
+        }
     }
 
     private static void fillPlacementFromSelection() {
@@ -401,6 +439,7 @@ final class AreaView extends TabView {
 
     private void disarmOverwrite() {
         this.overwriteArmed = false;
+        this.overwriteStamp = null;
         if (this.saveButton != null) {
             this.saveButton.setMessage(tr("litematicaplus.area.save"));
         }
@@ -428,6 +467,23 @@ final class AreaView extends TabView {
         }
     }
 
+    private Component saveBlockedHint() {
+        var boxes = SelectionManager.get().boxes();
+        if (boxes.isEmpty()) {
+            return tr("litematicaplus.area.save_hint_zone");
+        }
+        if (boxes.stream().noneMatch(AreaBox::isComplete)) {
+            return tr("litematicaplus.area.save_hint_corners");
+        }
+        if (this.invalidCorners[0] || this.invalidCorners[1]) {
+            return tr("litematicaplus.area.save_hint_coordinates");
+        }
+        if (cleanName(fileName).isEmpty()) {
+            return tr("litematicaplus.area.save_hint_name");
+        }
+        return null;
+    }
+
     private void setStatus(Component message, int color) {
         this.status = message;
         this.statusColor = color;
@@ -442,12 +498,33 @@ final class AreaView extends TabView {
             return;
         }
         Path target = PlacementManager.schematicsDirectory().resolve(name + SchematicIo.LITEMATIC_EXTENSION);
-        if (Files.exists(target) && !this.overwriteArmed) {
-            this.overwriteArmed = true;
-            this.saveButton.setMessage(tr("litematicaplus.area.replace"));
-            setStatus(tr("litematicaplus.area.error_exists", target.getFileName().toString()), Theme.WARNING);
-            return;
+        BasicFileAttributes approved = null;
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            if (boxes.size() != selectedBoxes) {
+                disarmOverwrite();
+                setStatus(tr("litematicaplus.area.incomplete_overwrite", boxes.size(), selectedBoxes), Theme.WARNING);
+                return;
+            }
+            try {
+                BasicFileAttributes stamp = Files.readAttributes(target, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (!stamp.isRegularFile()) {
+                    throw new IOException("Not a regular schematic file: " + target.getFileName());
+                }
+                if (!this.overwriteArmed || !sameFile(stamp, this.overwriteStamp)) {
+                    this.overwriteArmed = true;
+                    this.overwriteStamp = stamp;
+                    this.saveButton.setMessage(tr("litematicaplus.area.replace"));
+                    setStatus(tr("litematicaplus.area.error_exists", target.getFileName().toString()), Theme.WARNING);
+                    return;
+                }
+                approved = stamp;
+            } catch (IOException exception) {
+                disarmOverwrite();
+                setStatus(tr("litematicaplus.area.error_write", Notify.describe(exception)), Theme.DANGER);
+                return;
+            }
         }
+        BasicFileAttributes approvedTarget = approved;
         EmbeddedPlacement embedded = placementToEmbed();
         if (embedPlacement && embedded == null) {
             setStatus(tr("litematicaplus.area.place_invalid"), Theme.DANGER);
@@ -469,11 +546,24 @@ final class AreaView extends TabView {
             try {
                 Workers.save().execute(() -> {
                     try {
-                        if (result.unloadedChunks() > 0 && Files.exists(target)) {
-                            finish(tr("litematicaplus.area.partial_overwrite", result.unloadedChunks()), Theme.WARNING);
-                            return;
+                        if (approvedTarget != null) {
+                            if (result.unloadedChunks() > 0) {
+                                finish(tr("litematicaplus.area.partial_overwrite", result.unloadedChunks()), Theme.WARNING);
+                                return;
+                            }
+                            if (result.voxyChunks() > 0) {
+                                finish(tr("litematicaplus.area.cache_overwrite", result.voxyChunks()), Theme.WARNING);
+                                return;
+                            }
+                            if (!sameFile(approvedTarget, Files.readAttributes(target, BasicFileAttributes.class,
+                                    LinkOption.NOFOLLOW_LINKS))) {
+                                finish(tr("litematicaplus.area.changed_overwrite"), Theme.WARNING);
+                                return;
+                            }
+                            SchematicIo.write(target, trim ? SchematicTrim.trim(result.schematic()) : result.schematic());
+                        } else {
+                            SchematicIo.writeNew(target, trim ? SchematicTrim.trim(result.schematic()) : result.schematic());
                         }
-                        SchematicIo.write(target, trim ? SchematicTrim.trim(result.schematic()) : result.schematic());
                         long blocks = result.schematic().metadata().totalBlocks;
                         this.minecraft.execute(() -> PlacementManager.get().invalidate(target));
                         String file = target.getFileName().toString();
@@ -493,6 +583,12 @@ final class AreaView extends TabView {
                 finish(tr("litematicaplus.area.error_write", Notify.describe(exception)), Theme.DANGER);
             }
         });
+    }
+
+    private static boolean sameFile(BasicFileAttributes first, BasicFileAttributes second) {
+        return first != null && second != null && first.isRegularFile() && second.isRegularFile()
+                && first.size() == second.size() && first.lastModifiedTime().equals(second.lastModifiedTime())
+                && Objects.equals(first.fileKey(), second.fileKey());
     }
 
     private void finish(Component message, int color) {
@@ -574,15 +670,23 @@ final class AreaView extends TabView {
             Ui.label(graphics, this.font, tr("litematicaplus.area.place_label"), this.detailX, this.placeTop);
         }
         Ui.label(graphics, this.font, tr("litematicaplus.area.save_label"), this.detailX, this.saveTop);
-        int statusY = this.top + this.height - Theme.CONTROL_HEIGHT + 1;
-        int statusWidth = this.detailWidth - this.saveButton.getWidth() - 8;
-        if (this.status.getString().isEmpty() && this.missingChunks > 0L && !this.saving) {
+        // The narrow layout stacks Trim beside Save. Its button would cover the old status slot.
+        // Use the reserved gap between the filename field and the action row instead.
+        boolean stackedSave = this.detailWidth < 200;
+        int statusY = stackedSave ? this.saveTop + 11 + Theme.CONTROL_HEIGHT + 3
+                : this.top + this.height - Theme.CONTROL_HEIGHT + 1;
+        int statusWidth = stackedSave ? this.detailWidth : this.detailWidth - this.saveButton.getWidth() - 8;
+        int statusLines = stackedSave ? 1 : 2;
+        Component blocked = this.saveButton.active || this.saving ? null : saveBlockedHint();
+        if (blocked != null && (this.status.getString().isEmpty() || this.statusColor == Theme.SUCCESS)) {
+            Ui.wrapped(graphics, this.font, blocked, this.detailX, statusY, statusWidth, statusLines, Theme.WARNING, mouseX, mouseY);
+        } else if (this.status.getString().isEmpty() && this.missingChunks > 0L && !this.saving) {
             boolean voxy = LitematicaPlusConfig.current().useWorldCache && org.lts.litematicaplus.world.WorldCache.available();
             Ui.wrapped(graphics, this.font, tr(voxy ? "litematicaplus.area.unloaded_voxy" : "litematicaplus.area.unloaded_warning",
                     this.missingChunks, this.totalChunks),
-                    this.detailX, statusY, statusWidth, 2, Theme.WARNING, mouseX, mouseY);
+                    this.detailX, statusY, statusWidth, statusLines, Theme.WARNING, mouseX, mouseY);
         } else {
-            Ui.wrapped(graphics, this.font, this.status, this.detailX, statusY, statusWidth, 2, this.statusColor, mouseX, mouseY);
+            Ui.wrapped(graphics, this.font, this.status, this.detailX, statusY, statusWidth, statusLines, this.statusColor, mouseX, mouseY);
         }
     }
 }

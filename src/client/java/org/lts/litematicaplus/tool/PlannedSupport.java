@@ -155,7 +155,7 @@ final class PlannedSupport implements LevelReader {
 
     @Override
     public boolean hasChunk(int x, int z) {
-        return this.world.hasChunk(x, z);
+        return this.world.getChunkSource().hasChunk(x, z);
     }
 
     @Override

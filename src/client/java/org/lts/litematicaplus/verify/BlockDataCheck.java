@@ -44,6 +44,7 @@ public final class BlockDataCheck {
     private static final int LIMIT = 1024;
     private static final Map<UUID, Scan> SCANS = new HashMap<>();
     private static List<Problem> visible = List.of();
+    private static long revision;
 
     public enum Kind {
         SIGN,
@@ -65,6 +66,7 @@ public final class BlockDataCheck {
         final Long2ObjectLinkedOpenHashMap<Problem> problems = new Long2ObjectLinkedOpenHashMap<>();
         final Long2ObjectOpenHashMap<CompoundTag> upgraded = new Long2ObjectOpenHashMap<>();
         int cursor;
+        long revision;
 
         Scan(PlacementVolume volume) {
             this.volume = volume;
@@ -97,6 +99,16 @@ public final class BlockDataCheck {
         return null;
     }
 
+    public static Problem at(PlacementRuntime runtime, BlockPos pos) {
+        Scan scan = runtime == null ? null : SCANS.get(runtime.placement().id());
+        return scan == null ? null : scan.problems.get(pos.asLong());
+    }
+
+    public static long revision(PlacementRuntime runtime) {
+        Scan scan = runtime == null ? null : SCANS.get(runtime.placement().id());
+        return scan == null ? -1L : scan.revision;
+    }
+
     public static List<Problem> problems(PlacementRuntime runtime) {
         Scan scan = runtime == null ? null : SCANS.get(runtime.placement().id());
         return scan == null ? List.of() : List.copyOf(scan.problems.values());
@@ -115,11 +127,11 @@ public final class BlockDataCheck {
         GhostEngine engine = GhostEngine.get();
         boolean changed = SCANS.keySet().removeIf(id -> {
             PlacementRuntime runtime = engine.runtime(id);
-            return runtime == null || runtime.volume() == null || !runtime.placement().enabled();
+            return runtime == null || !runtime.hasCurrentVolume() || !runtime.placement().enabled();
         });
         int active = 0;
         for (PlacementRuntime runtime : engine.runtimes()) {
-            if (runtime.volume() != null && runtime.placement().enabled()) {
+            if (runtime.hasCurrentVolume() && runtime.placement().enabled()) {
                 active++;
             }
         }
@@ -130,7 +142,7 @@ public final class BlockDataCheck {
         int budget = Math.max(1, CHECKS_PER_TICK / active);
         for (PlacementRuntime runtime : engine.runtimes()) {
             PlacementVolume volume = runtime.volume();
-            if (volume == null || !runtime.placement().enabled()) {
+            if (!runtime.hasCurrentVolume() || !runtime.placement().enabled()) {
                 continue;
             }
             UUID id = runtime.placement().id();
@@ -138,9 +150,13 @@ public final class BlockDataCheck {
             if (scan == null || scan.volume != volume) {
                 scan = new Scan(volume);
                 SCANS.put(id, scan);
+                scan.revision = ++revision;
                 changed = true;
             }
-            changed |= advance(level, engine, scan, budget);
+            if (advance(level, engine, runtime, scan, budget)) {
+                scan.revision = ++revision;
+                changed = true;
+            }
         }
         if (changed) {
             List<Problem> next = new ArrayList<>();
@@ -151,7 +167,7 @@ public final class BlockDataCheck {
         }
     }
 
-    private static boolean advance(ClientLevel level, GhostEngine engine, Scan scan, int budget) {
+    private static boolean advance(ClientLevel level, GhostEngine engine, PlacementRuntime runtime, Scan scan, int budget) {
         boolean changed = false;
         int checks = Math.min(budget, scan.keys.length);
         for (int i = 0; i < checks; i++) {
@@ -162,12 +178,12 @@ public final class BlockDataCheck {
             int x = BlockPos.getX(key);
             int y = BlockPos.getY(key);
             int z = BlockPos.getZ(key);
-            if (!level.hasChunk(x >> 4, z >> 4)) {
+            if (!level.getChunkSource().hasChunk(x >> 4, z >> 4)) {
                 continue;
             }
             Kind kind = null;
             BlockPos pos = new BlockPos(x, y, z);
-            if (engine.categoryAt(x, y, z) == MismatchType.CORRECT) {
+            if (engine.categoryAt(runtime, pos) == MismatchType.CORRECT) {
                 BlockEntity live = level.getBlockEntity(pos);
                 kind = live == null ? null : compare(level, scan, pos, scan.tag(key), live);
             }

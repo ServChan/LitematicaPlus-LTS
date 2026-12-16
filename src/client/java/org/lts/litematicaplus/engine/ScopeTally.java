@@ -1,6 +1,9 @@
 package org.lts.litematicaplus.engine;
 
+import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
 import java.util.Arrays;
+import java.util.Map;
+import net.minecraft.world.item.Item;
 import org.lts.litematicaplus.verify.MismatchType;
 import org.lts.litematicaplus.verify.SectionVerdict;
 import org.lts.litematicaplus.world.GhostSection;
@@ -11,7 +14,7 @@ public final class ScopeTally {
     private static final int UNKNOWN = MismatchType.UNKNOWN.ordinal();
     private static final int CORRECT = MismatchType.CORRECT.ordinal();
     private static final int WRONG_STATE = MismatchType.WRONG_STATE.ordinal();
-    static final ScopeTally EMPTY = new ScopeTally(new int[MismatchType.VALUES.length], 0, NONE, NONE, NONE, NONE);
+    static final ScopeTally EMPTY = new ScopeTally(new int[MismatchType.VALUES.length], 0, NONE, NONE, NONE, NONE, Map.of());
 
     final int[] counts;
     final int blocks;
@@ -19,14 +22,17 @@ public final class ScopeTally {
     final int[] totals;
     final int[] correct;
     final int[] restate;
+    final Map<Item, Long> creditedMaterials;
 
-    private ScopeTally(int[] counts, int blocks, int[] paletteIndices, int[] totals, int[] correct, int[] restate) {
+    private ScopeTally(int[] counts, int blocks, int[] paletteIndices, int[] totals, int[] correct, int[] restate,
+            Map<Item, Long> creditedMaterials) {
         this.counts = counts;
         this.blocks = blocks;
         this.paletteIndices = paletteIndices;
         this.totals = totals;
         this.correct = correct;
         this.restate = restate;
+        this.creditedMaterials = creditedMaterials;
     }
 
     public int count(MismatchType type) {
@@ -69,6 +75,11 @@ public final class ScopeTally {
 
     static ScopeTally compute(GhostSection section, boolean[] solid, SectionVerdict verdict, LayerRange scope,
             int originX, int originY, int originZ, Scratch scratch) {
+        return compute(section, solid, verdict, scope, originX, originY, originZ, scratch, true);
+    }
+
+    static ScopeTally compute(GhostSection section, boolean[] solid, SectionVerdict verdict, LayerRange scope,
+            int originX, int originY, int originZ, Scratch scratch, boolean includeCredits) {
         if (section == null || !scope.intersects(originX, originY, originZ, originX + 15, originY + 15, originZ + 15)) {
             return EMPTY;
         }
@@ -132,6 +143,20 @@ public final class ScopeTally {
             restate[paletteIndex] = 0;
         }
         scratch.touchedCount = 0;
-        return new ScopeTally(counts, blocks, indices, packedTotals, packedCorrect, packedRestate);
+        Map<Item, Long> credits = Map.of();
+        if (includeCredits && known && !verdict.creditedMaterials().isEmpty()) {
+            if (whole) {
+                credits = verdict.creditedMaterials();
+            } else {
+                Reference2LongOpenHashMap<Item> scoped = new Reference2LongOpenHashMap<>();
+                verdict.forEachCredit((index, item, count) -> {
+                    if (scope.contains(originX + (index & 15), originY + (index >> 8), originZ + (index >> 4 & 15))) {
+                        scoped.addTo(item, count);
+                    }
+                });
+                credits = Map.copyOf(scoped);
+            }
+        }
+        return new ScopeTally(counts, blocks, indices, packedTotals, packedCorrect, packedRestate, credits);
     }
 }

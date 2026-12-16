@@ -37,7 +37,7 @@ public final class LayerAdvance {
         PlacementRuntime runtime = placement == null ? null : engine.runtime(placement.id());
         PlacementVolume volume = runtime == null ? null : runtime.volume();
         LayerRange layer = engine.layer();
-        if (volume == null || layer.isAll() || layer.mode() == LayerRange.Mode.ALL_ABOVE
+        if (volume == null || !runtime.hasCurrentVolume() || layer.isAll() || layer.mode() == LayerRange.Mode.ALL_ABOVE
                 || runtime.pendingSections() > 0 || engine.inFlight() > 0) {
             return;
         }
@@ -49,10 +49,16 @@ public final class LayerAdvance {
         for (int step = 0; step <= LOOK_AHEAD; step++) {
             ranges.add(layer.shifted(step));
         }
+        var world = minecraft.level;
+        long revision = runtime.verificationRevision();
         checking = true;
         engine.zoneTallies(placement.id(), ranges).whenComplete((tallies, failure) -> minecraft.execute(() -> {
             checking = false;
-            if (failure == null && tallies != null && engine.layer().equals(layer)) {
+            if (failure == null && tallies != null && LitematicaPlusConfig.current().autoLayerAdvance
+                    && minecraft.level == world && PlacementManager.get().visibleSelection() == placement
+                    && engine.runtime(placement.id()) == runtime && runtime.hasCurrentVolume() && runtime.volume() == volume
+                    && runtime.verificationRevision() == revision && runtime.pendingSections() == 0
+                    && engine.layer().equals(layer)) {
                 advance(layer, tallies, top(volume, layer));
             }
         }));

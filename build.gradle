@@ -188,10 +188,17 @@ if (providers.gradleProperty("withSyncmatica").isPresent()) {
     }
 }
 
+def lfTextFilter = [eol: org.apache.tools.ant.filters.FixCrLfFilter.CrLf.newInstance("lf"), fixlast: false]
+
 tasks.withType(ProcessResources).configureEach {
     inputs.property "version", modVersion
+    filteringCharset = "UTF-8"
     filesMatching("fabric.mod.json") {
         expand "version": modVersion
+        filter(lfTextFilter, org.apache.tools.ant.filters.FixCrLfFilter)
+    }
+    filesMatching("assets/**/lang/*.json") {
+        filter(lfTextFilter, org.apache.tools.ant.filters.FixCrLfFilter)
     }
 }
 
@@ -220,8 +227,12 @@ def printerClasses = "org/lts/litematicaplus/printer/**"
 def printerAssets = "assets/litematicaplus_printer/**"
 
 jar {
+    filteringCharset = "UTF-8"
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
     from("LICENSE") {
         rename { "${it}_${licenseArchiveName}" }
+        filter(lfTextFilter, org.apache.tools.ant.filters.FixCrLfFilter)
     }
     doLast {
         def leaked = zipTree(archiveFile.get().asFile).matching {
@@ -359,6 +370,102 @@ def deltaPrinterJar = tasks.register("deltaPrinterJar", Zip) {
 
 tasks.named("assemble") {
     dependsOn deltaPrinterJar
+}
+
+def releaseArchives = [
+        base: tasks.named("jar", Jar),
+        delta: deltaJar,
+        printer: printerJar,
+        "delta-printer": deltaPrinterJar
+]
+def releaseArchiveFiles = releaseArchives.collectEntries { flavor, archive ->
+    [(flavor): archive.flatMap { it.archiveFile }]
+}
+
+// Inspect the packaged JARs rather than the development classpath, which has both add-on source sets.
+def verifyReleaseArchives = tasks.register("verifyReleaseArchives") {
+    group = "verification"
+    description = "Checks the exact Base, Delta, Printer, and Delta + Printer archives."
+    dependsOn releaseArchives.values()
+    inputs.files(releaseArchiveFiles.values())
+    doLast {
+        def slurper = new groovy.json.JsonSlurper()
+        def locales = ["en_us", "ru_ru", "es_es", "es_mx"]
+        def addOnEntries = { SourceSet source ->
+            def files = [] as Set
+            source.output.asFileTree.visit { item ->
+                if (!item.directory) files.add(item.relativePath.pathString)
+            }
+            if (files.isEmpty()) throw new GradleException("No compiled files for ${source.name}")
+            files
+        }
+        def deltaEntries = addOnEntries(sourceSets.delta)
+        def printerEntries = addOnEntries(sourceSets.printer)
+        def licenseEntry = "LICENSE_${licenseArchiveName}".toString()
+        def classEntry = { String className -> className.replace('.', '/') + ".class" }
+        releaseArchiveFiles.each { flavor, file ->
+            new java.util.zip.ZipFile(file.get().asFile).withCloseable { archive ->
+                def fail = { reason -> throw new GradleException("${archive.name}: ${reason}") }
+                def entries = [] as Set
+                Collections.list(archive.entries()).findAll { !it.directory }.each { entry ->
+                    if (!entries.add(entry.name)) fail("duplicate ZIP entry ${entry.name}")
+                    def crc = new java.util.zip.CRC32()
+                    boolean normalizedText = entry.name == licenseEntry || entry.name == "fabric.mod.json" ||
+                            entry.name.matches("assets/[^/]+/lang/[^/]+[.]json")
+                    archive.getInputStream(entry).withCloseable { stream ->
+                        byte[] bytes = stream.readAllBytes()
+                        crc.update(bytes)
+                        if (normalizedText && new String(bytes, java.nio.charset.StandardCharsets.UTF_8).contains("\r")) {
+                            fail("non-LF text ${entry.name}")
+                        }
+                    }
+                    if (crc.value != entry.crc) fail("CRC mismatch ${entry.name}")
+                }
+                def readJson = { path ->
+                    def entry = archive.getEntry(path)
+                    if (entry == null) fail("missing ${path}")
+                    archive.getInputStream(entry).withCloseable { stream -> slurper.parse(stream, "UTF-8") }
+                }
+                def metadata = readJson("fabric.mod.json")
+                if (metadata.id != "litematicaplus" || metadata.version != modVersion || metadata.environment != "client") {
+                    fail("unexpected mod ID/version/environment: ${metadata.id}/${metadata.version}/${metadata.environment}")
+                }
+                def expected = ["org.lts.litematicaplus.LitematicaPlusClient"]
+                boolean hasDelta = flavor in ["delta", "delta-printer"]
+                boolean hasPrinter = flavor in ["printer", "delta-printer"]
+                if (hasDelta) expected.add("org.lts.litematicaplus.gui.DeltaClient")
+                if (hasPrinter) expected.add("org.lts.litematicaplus.printer.PrinterClient")
+                if (metadata.entrypoints.client != expected) fail("unexpected client entrypoints ${metadata.entrypoints.client}")
+                metadata.entrypoints.values().flatten().each { name ->
+                    if (!entries.contains(classEntry(name))) fail("missing entrypoint ${name}")
+                }
+                if (!entries.contains(licenseEntry) || !entries.contains(metadata.icon)) fail("license or icon missing")
+                (metadata.mixins ?: []).each { path ->
+                    def config = readJson(path)
+                    (config.mixins ?: []).plus(config.client ?: []).each { name ->
+                        if (!entries.contains(classEntry(config.package + "." + name))) fail("missing mixin ${name}")
+                    }
+                }
+                [[hasDelta, deltaEntries], [hasPrinter, printerEntries]].each { addon ->
+                    def actual = entries.intersect(addon[1])
+                    if (addon[0] ? actual != addon[1] : !actual.isEmpty()) fail("incorrect optional add-on contents")
+                }
+                def namespaces = ["litematicaplus"]
+                if (hasDelta) namespaces.add("litematicaplus_delta")
+                if (hasPrinter) namespaces.add("litematicaplus_printer")
+                def languages = namespaces.collectMany { ns -> locales.collect { locale -> "assets/${ns}/lang/${locale}.json".toString() } } as Set
+                if ((entries.findAll { it.matches("assets/litematicaplus[^/]*/lang/[^/]+[.]json") } as Set) != languages) {
+                    fail("incorrect locale set")
+                }
+                if (entries.any { it.startsWith("org/lts/litematicaplus/gametest/") }) fail("game test class leaked")
+                logger.lifecycle("Verified ${flavor}: ${archive.size()} ZIP entries, ${languages.size()} locale files")
+            }
+        }
+    }
+}
+
+tasks.named("check") {
+    dependsOn verifyReleaseArchives
 }
 
 if (providers.gradleProperty("withAxiom").isPresent()) {

@@ -1,10 +1,13 @@
 package org.lts.litematicaplus.schematic;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -33,6 +36,7 @@ class SchematicExportTest {
         RegionBuilder main = new RegionBuilder("Main", 0, 0, 0, 3, 2, 2);
         main.set(0, 0, 0, Blocks.STONE.defaultBlockState());
         main.set(2, 1, 1, stairs());
+        main.set(2, 0, 1, Blocks.STRUCTURE_VOID.defaultBlockState());
         main.set(1, 0, 1, Blocks.CHEST.defaultBlockState());
         CompoundTag chest = new CompoundTag();
         chest.putString("id", "minecraft:chest");
@@ -67,7 +71,11 @@ class SchematicExportTest {
     @Test
     void spongeExportReadsBack() throws IOException {
         Schematic copy = SpongeCodec.read(SchematicExport.sponge(sample()), "Sample");
-        assertMerged(copy.regions().get("Sample"));
+        SchematicRegion region = copy.regions().get("Sample");
+        assertMerged(region);
+        assertTrue(region.state(3, 0, 0).is(Blocks.STRUCTURE_VOID), "outside the source regions");
+        assertTrue(region.state(2, 0, 1).is(Blocks.STRUCTURE_VOID), "explicit mask");
+        assertTrue(region.state(1, 1, 0).isAir(), "real selected air");
         assertEquals(6L, copy.metadata().totalBlocks);
         assertEquals("LTS", copy.metadata().author);
     }
@@ -94,6 +102,22 @@ class SchematicExportTest {
         assertMerged(SchematicIo.read(first).regions().values().iterator().next());
         Path structure = SchematicIo.export(source, SchematicExport.Format.STRUCTURE);
         assertMerged(SchematicIo.read(structure).regions().values().iterator().next());
+    }
+
+    @Test
+    void newWritesNeverReplaceAnExistingFile(@TempDir Path directory) throws IOException {
+        for (String extension : new String[]{".litematic", ".schem", ".nbt", ".bp"}) {
+            Path target = directory.resolve("new" + extension);
+            SchematicIo.writeNew(target, sample());
+            byte[] written = Files.readAllBytes(target);
+            Schematic other = sample();
+            other.metadata().name = "a different file";
+            assertThrows(FileAlreadyExistsException.class, () -> SchematicIo.writeNew(target, other), extension);
+            assertArrayEquals(written, Files.readAllBytes(target), extension);
+        }
+        try (var files = Files.list(directory)) {
+            assertEquals(4, files.count(), "no leftover temp files");
+        }
     }
 
     @Test

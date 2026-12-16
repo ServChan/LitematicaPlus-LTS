@@ -39,6 +39,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -266,11 +267,11 @@ public final class SchematicCapture {
         }
 
         private void column(Box box, int chunkX, int chunkZ) {
-            if (!this.level.hasChunk(chunkX, chunkZ)) {
+            // The client level can report an empty placeholder as loaded.
+            if (!(this.level.getChunkSource().getChunk(chunkX, chunkZ, ChunkStatus.FULL, false) instanceof LevelChunk chunk)) {
                 return;
             }
             long chunkKey = ChunkPos.pack(chunkX, chunkZ);
-            LevelChunk chunk = this.level.getChunk(chunkX, chunkZ);
             for (int sectionY = Math.max(box.minY() >> 4, chunk.getMinSectionY());
                     sectionY <= Math.min(box.maxY() >> 4, chunk.getMaxSectionY()); sectionY++) {
                 long key = SectionPos.asLong(chunkX, sectionY, chunkZ);
