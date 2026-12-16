@@ -218,4 +218,3 @@ final class PlannedSupport implements LevelReader {
         return this.world.getEntityCollisions(entity, box);
     }
 }
-
