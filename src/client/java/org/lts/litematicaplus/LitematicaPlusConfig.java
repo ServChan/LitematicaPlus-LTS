@@ -396,6 +396,9 @@ public final class LitematicaPlusConfig {
         config.configVersion = CURRENT_CONFIG_VERSION;
         if (config.remoteWorldProfiles == null) {
             config.remoteWorldProfiles = new LinkedHashMap<>();
+        } else {
+            config.remoteWorldProfiles.entrySet().removeIf(entry -> entry.getKey() == null || entry.getKey().isBlank()
+                    || entry.getValue() == null || entry.getValue().isBlank());
         }
         config.ghostAlpha = (float) clamp(config.ghostAlpha, 0.2, 1.0);
         config.overlayFillAlpha = (float) clamp(config.overlayFillAlpha, 0.0, 1.0);

@@ -90,8 +90,10 @@ class SessionStoreTest {
         Path file = directory.resolve("session.json");
         SessionStore store = new SessionStore(file);
         store.saveBlocking("server|minecraft:overworld", sample());
+        new SessionStore(file).saveBlocking("server|minecraft:the_nether", sample());
         SessionStore reopened = new SessionStore(file);
         reopened.load();
+        assertEquals(1, reopened.scope("server|minecraft:the_nether").placements.size());
         SessionStore.ScopeData data = reopened.scope("server|minecraft:overworld");
         assertEquals(1, data.placements.size());
         assertEquals("Castle", data.placements.get(0).name);

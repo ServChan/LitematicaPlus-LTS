@@ -41,9 +41,11 @@ class LitematicaPlusConfigTest {
         Files.writeString(file, """
                 {"ghostAlpha": 9.5, "overlayFillAlpha": -3, "renderDistance": 5, "workerThreads": 900,
                  "easyPlaceDelayTicks": -4, "pasteCommandsPerTick": 0, "hudMaterialLines": 99,
+                 "remoteWorldProfiles": {"broken.net": null, "good.net": "farm", "empty.net": "  "},
                  "pasteReplace": null, "toolItem": "  Stick ", "schematicsDirectory": "../outside"}
                 """);
         LitematicaPlusConfig config = LitematicaPlusConfig.load(file);
+        assertEquals(java.util.Map.of("good.net", "farm"), config.remoteWorldProfiles);
         assertEquals(1.0F, config.ghostAlpha);
         assertEquals(0.0F, config.overlayFillAlpha);
         assertEquals(32, config.renderDistance);
