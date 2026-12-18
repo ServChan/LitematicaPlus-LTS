@@ -5,7 +5,7 @@
 [![Minecraft Version](https://img.shields.io/badge/Minecraft-26.3-brightgreen?style=flat-square&logo=minecraft)](README.md)
 [![Platform](https://img.shields.io/badge/Platform-Fabric-blue?style=flat-square&logo=fabric)](README.md)
 [![Java Target](https://img.shields.io/badge/Java-25-orange?style=flat-square&logo=openjdk)](README.md)
-[![Mod Version](https://img.shields.io/badge/Version-1.0.16-purple?style=flat-square)](README.md)
+[![Mod Version](https://img.shields.io/badge/Version-1.0.17-purple?style=flat-square)](README.md)
 [![License](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
 
 Schematic holograms, area selection, verification, material lists, easy place and paste. A from-scratch, standalone replacement for Litematica that reads and writes `.litematic` files.
@@ -118,10 +118,10 @@ Schematic holograms, area selection, verification, material lists, easy place an
 
 В `build/libs/` собираются четыре варианта:
 
-- `litematica-plus-lts-1.0.16.jar` — Base, обычная версия.
-- `litematica-plus-lts-1.0.16-delta.jar` — Delta, клановый ХАБ (без принтера).
-- `litematica-plus-lts-1.0.16-printer.jar` — Printer, версия с принтером (без ХАБа).
-- `litematica-plus-lts-1.0.16-delta-printer.jar` — Delta + Printer, ХАБ и принтер.
+- `litematica-plus-lts-1.0.17.jar` — Base, обычная версия.
+- `litematica-plus-lts-1.0.17-delta.jar` — Delta, клановый ХАБ (без принтера).
+- `litematica-plus-lts-1.0.17-printer.jar` — Printer, версия с принтером (без ХАБа).
+- `litematica-plus-lts-1.0.17-delta-printer.jar` — Delta + Printer, ХАБ и принтер.
 
 Проверка состава архивов: `.\gradlew.bat verifyReleaseArchives`. Это не запуск Minecraft. Многие серверы запрещают принтеры; в Base и Delta их кода нет.
 
@@ -235,10 +235,10 @@ The files are written atomically, with a `.bak` backup.
 
 Four editions are built in `build/libs/`:
 
-- `litematica-plus-lts-1.0.16.jar` — Base, standard edition.
-- `litematica-plus-lts-1.0.16-delta.jar` — Delta, clan hub without printer.
-- `litematica-plus-lts-1.0.16-printer.jar` — Printer, printer without clan hub.
-- `litematica-plus-lts-1.0.16-delta-printer.jar` — Delta + Printer, both add-ons.
+- `litematica-plus-lts-1.0.17.jar` — Base, standard edition.
+- `litematica-plus-lts-1.0.17-delta.jar` — Delta, clan hub without printer.
+- `litematica-plus-lts-1.0.17-printer.jar` — Printer, printer without clan hub.
+- `litematica-plus-lts-1.0.17-delta-printer.jar` — Delta + Printer, both add-ons.
 
 Check the contents of the archives: `.\gradlew.bat verifyReleaseArchives`. This does not start Minecraft. Many servers forbid printers; Base and Delta contain no printer code.
 

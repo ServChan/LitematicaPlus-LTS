@@ -149,10 +149,14 @@ public final class AxiomBridge {
         }
         Map<Long, CompoundTag> blockEntities = new HashMap<>();
         if (API.call(API.clipboardBlockEntities, clipboard) instanceof Long2ObjectMap<?> compressed) {
-            for (Long2ObjectMap.Entry<?> entry : compressed.long2ObjectEntrySet()) {
-                if (API.call(API.decompress, entry.getValue()) instanceof CompoundTag tag) {
+            try {
+                for (Long2ObjectMap.Entry<?> entry : compressed.long2ObjectEntrySet()) {
+                    CompoundTag tag = API.decoder.read(entry.getValue());
                     blockEntities.put(entry.getLongKey(), tag.copy());
                 }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError exception) {
+                API.report(exception);
+                return null; // Never import a partial clipboard with missing block-entity data.
             }
         }
         List<CompoundTag> entities = new ArrayList<>();
@@ -273,13 +277,15 @@ public final class AxiomBridge {
                     throw new IllegalStateException("Too many blocks for one Axiom placement");
                 }
                 containsAir |= state.isAir();
-                API.addBlock.invoke(region, x - originX, y - originY, z - originZ, state);
+                API.writer.addBlock.invoke(region, x - originX, y - originY, z - originZ, state);
             }
         }
         if (blocks == 0) {
             return null;
         }
-        API.dirtyAll.invoke(region);
+        if (API.writer.dirtyAll != null) {
+            API.writer.dirtyAll.invoke(region);
+        }
         Long2ObjectOpenHashMap<Object> compressed = new Long2ObjectOpenHashMap<>();
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         for (Long2ObjectMap.Entry<CompoundTag> entry : volume.blockEntities().long2ObjectEntrySet()) {
@@ -379,12 +385,45 @@ public final class AxiomBridge {
         return list;
     }
 
+    /** Bind the two bulk operations together; 6.2 only exposes the self-invalidating addBlock. */
+    private record RegionWriter(Method addBlock, Method dirtyAll) {
+        static RegionWriter bind(Class<?> region) throws NoSuchMethodException {
+            Class<?>[] params = {int.class, int.class, int.class, BlockState.class};
+            try {
+                return new RegionWriter(region.getMethod("addBlockWithoutDirty", params), region.getMethod("dirtyAll"));
+            } catch (NoSuchMethodException noBulkPair) {
+                return new RegionWriter(region.getMethod("addBlock", params), null);
+            }
+        }
+    }
+
+    /** Axiom 6.2 added a shared byte budget to block-entity decompression. */
+    private record BlockEntityDecoder(Method method, Object limiter) {
+        static BlockEntityDecoder bind(Class<?> compressed) throws ReflectiveOperationException {
+            try {
+                Class<?> limiterType = Class.forName(compressed.getName() + "$DecompressionLimiter", false,
+                        compressed.getClassLoader());
+                Method limited = compressed.getMethod("decompress", limiterType);
+                // Keep one budget across entries and clipboard reads; match Axiom's own 100 MB/s allowance.
+                Object limiter = limiterType.getConstructor(long.class, boolean.class)
+                        .newInstance(100_000_000L, false);
+                return new BlockEntityDecoder(limited, limiter);
+            } catch (ClassNotFoundException legacy) {
+                return new BlockEntityDecoder(compressed.getMethod("decompress"), null);
+            }
+        }
+
+        CompoundTag read(Object entry) throws ReflectiveOperationException {
+            return (CompoundTag) (limiter == null ? method.invoke(entry) : method.invoke(entry, limiter));
+        }
+    }
+
     private record Api(Method isAxiomActive, Method editorActive, Method getSelectionBuffer, Method bufferIsEmpty,
             Method bufferMin, Method bufferMax, Constructor<?> aabbConstructor, Method setBufferWithHistory, Method addAabb,
             Object clipboard, Method getClipboard, Method setClipboard, Method clipboardRegion,
             Method clipboardBlockEntities, Method clipboardEntities, Method clipboardName, Class<?> positionConsumer,
-            Method forEachEntry, Method regionIsEmpty, Constructor<?> regionConstructor, Method addBlock, Method dirtyAll,
-            Method regionMin, Method regionMax, Method compress, Method decompress, Object placement,
+            Method forEachEntry, Method regionIsEmpty, Constructor<?> regionConstructor, RegionWriter writer,
+            Method regionMin, Method regionMax, Method compress, BlockEntityDecoder decoder, Object placement,
             Method startPlacement, Method isPlacing) {
         static Api load() {
             if (!FabricLoader.getInstance().isModLoaded(MOD_ID)) {
@@ -415,10 +454,10 @@ public final class AxiomBridge {
                         clipboardObject.getMethod("blockRegion"), clipboardObject.getMethod("blockEntities"),
                         clipboardObject.getMethod("entities"), clipboardObject.getMethod("name"), consumer,
                         region.getMethod("forEachEntry", consumer), region.getMethod("isEmpty"), region.getConstructor(),
-                        region.getMethod("addBlockWithoutDirty", int.class, int.class, int.class, BlockState.class),
-                        region.getMethod("dirtyAll"), region.getMethod("min"), region.getMethod("max"),
+                        RegionWriter.bind(region),
+                        region.getMethod("min"), region.getMethod("max"),
                         compressed.getMethod("compress", CompoundTag.class, ByteArrayOutputStream.class),
-                        compressed.getMethod("decompress"), placementInstance.get(null),
+                        BlockEntityDecoder.bind(compressed), placementInstance.get(null),
                         placement.getMethod("startPlacement", BlockPos.class, region, Long2ObjectMap.class, List.class,
                                 boolean.class, String.class),
                         placement.getMethod("isPlacing"));
