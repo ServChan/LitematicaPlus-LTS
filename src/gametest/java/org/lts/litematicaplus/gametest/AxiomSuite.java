@@ -171,7 +171,9 @@ final class AxiomSuite {
         builder.set(2, 0, 1, Blocks.CHEST.defaultBlockState());
         CompoundTag chest = new CompoundTag();
         chest.putString("id", "minecraft:chest");
-        chest.putString("CustomName", "\"loot\"");
+        CompoundTag displayName = new CompoundTag();
+        displayName.putString("text", "loot");
+        chest.put("CustomName", displayName);
         builder.blockEntity(2, 0, 1, chest);
         SchematicMetadata metadata = new SchematicMetadata();
         metadata.name = "Axiom";
