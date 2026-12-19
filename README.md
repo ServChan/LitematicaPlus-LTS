@@ -12,6 +12,22 @@ Schematic holograms, area selection, verification, material lists, easy place an
 
 **Руководство пользователя с быстрым стартом:** [docs/USER_GUIDE_RU.md](docs/USER_GUIDE_RU.md) · **User guide with a quick start:** [docs/USER_GUIDE_EN.md](docs/USER_GUIDE_EN.md)
 
+<!-- lts-field-kit-art:start -->
+
+## Как это работает
+
+Иллюстрации принципа работы, не скриншоты игры.
+
+![Чертёж крыши над уже собранным основанием.](docs/media/lts-field-kit/01.png)
+
+*Голубые блоки показывают, откуда начинать крышу и сколько рядов осталось достроить.*
+
+![На двух видах стены выделено пустое и заполненное место.](docs/media/lts-field-kit/02.png)
+
+*Сверьте постройку со схемой. Поставьте недостающий блок и повторите проверку.*
+
+<!-- lts-field-kit-art:end -->
+
 ## Русский
 
 ### Что это
